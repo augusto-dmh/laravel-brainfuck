@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laravel\Brainfuck\Console;
 
 use Laravel\Brainfuck\Bf;
+use Laravel\Brainfuck\Cache\CacheManager;
 use Laravel\Brainfuck\Compiler;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Database\Migrations\Migrator;
@@ -14,13 +15,23 @@ use Laravel\Brainfuck\Http\Route;
 use Laravel\Brainfuck\Http\Router;
 use Laravel\Brainfuck\Machine;
 use Laravel\Brainfuck\Program;
+use Laravel\Brainfuck\Queue\QueueJob;
+use Laravel\Brainfuck\Queue\QueueManager;
+use Laravel\Brainfuck\Queue\RestartSignal;
+use Laravel\Brainfuck\Queue\Worker;
+use Laravel\Brainfuck\Schedule\Schedule;
+use Laravel\Brainfuck\Schedule\ScheduleRunner;
+use Laravel\Brainfuck\Schedule\TaskResult;
 use Laravel\Brainfuck\Support\Str;
+use Laravel\Brainfuck\Workflow\WorkflowManager;
+use DateTimeImmutable;
+use DateTimeZone;
 use RuntimeException;
 use Throwable;
 
 final class Application
 {
-    public const VERSION = '0.4.0';
+    public const VERSION = '0.5.0';
 
     private readonly string $root;
 
@@ -69,6 +80,20 @@ final class Application
                 'make:migration' => $this->makeMigration($args, $out, $err),
                 'make:model' => $this->makeModel($args, $out, $err),
                 'about' => $this->about($args, $out, $err),
+                'queue:work' => $this->queueWork($args, $out, $err),
+                'queue:failed' => $this->queueFailed($args, $out, $err),
+                'queue:retry' => $this->queueRetry($args, $out, $err),
+                'queue:flush' => $this->queueFlush($args, $out, $err),
+                'queue:clear' => $this->queueClear($args, $out, $err),
+                'queue:restart' => $this->queueRestart($args, $out, $err),
+                'workflow:list' => $this->workflowList($args, $out, $err),
+                'workflow:show' => $this->workflowShow($args, $out, $err),
+                'workflow:resume' => $this->workflowResume($args, $out, $err),
+                'workflow:cancel' => $this->workflowCancel($args, $out, $err),
+                'schedule:run' => $this->scheduleRun($args, $out, $err),
+                'schedule:list' => $this->scheduleList($args, $out, $err),
+                'schedule:work' => $this->scheduleWork($args, $out, $err),
+                'schedule:test' => $this->scheduleTest($args, $out, $err),
                 'hello' => $this->hello($out),
                 'version' => $this->version($out),
                 'help' => $this->help($out),
@@ -561,6 +586,632 @@ PHP;
     }
 
     /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function queueWork(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+
+        $queue = $this->stringFlag($flags, 'queue', 'default');
+        $once = $this->boolFlag($flags, 'once');
+        $maxJobs = $once ? 1 : $this->intFlag($flags, 'max-jobs', 0);
+        $sleep = $this->intFlag($flags, 'sleep', 1);
+        $tries = $this->intFlag($flags, 'tries', 0);
+        $timeout = $this->intFlag($flags, 'timeout', 60);
+        $memory = $this->intFlag($flags, 'memory', 128);
+        $backoff = $this->intFlag($flags, 'backoff', 1);
+        $stopWhenEmpty = $once || $this->boolFlag($flags, 'stop-when-empty');
+
+        $manager = $this->queueManager();
+
+        fwrite($out, sprintf(
+            'Queue worker: connection [%s], queue [%s], timeout [%s], tries [%s].%s',
+            $manager->defaultConnection(),
+            $queue,
+            $timeout > 0 ? $timeout.'s' : 'none',
+            $tries > 0 ? (string) $tries : 'job payload',
+            PHP_EOL,
+        ));
+
+        $worker = new Worker(
+            $manager,
+            $manager->failed(),
+            backoff: $backoff,
+            restart: $this->restartSignal(),
+            reporter: function (string $status, QueueJob $job, ?Throwable $exception) use ($out, $err): void {
+                $time = date('H:i:s');
+                $name = $job->displayName();
+                $attempt = $job->attempts();
+
+                if ($status === 'processed') {
+                    fwrite($out, sprintf('[%s] Processed: %s (attempt %d).%s', $time, $name, $attempt, PHP_EOL));
+
+                    return;
+                }
+
+                if ($status === 'failed') {
+                    fwrite($err, sprintf(
+                        '[%s] Failed: %s (attempt %d): %s%s',
+                        $time,
+                        $name,
+                        $attempt,
+                        $exception?->getMessage() ?? 'unknown error',
+                        PHP_EOL,
+                    ));
+
+                    return;
+                }
+
+                if ($status === 'released' || $status === 'timeout') {
+                    fwrite($out, sprintf(
+                        '[%s] %s: %s (attempt %d): %s%s',
+                        $time,
+                        $status === 'timeout' ? 'Timed out' : 'Released',
+                        $name,
+                        $attempt,
+                        $exception?->getMessage() ?? '',
+                        PHP_EOL,
+                    ));
+
+                    return;
+                }
+
+                if ($status === 'error') {
+                    fwrite($err, sprintf(
+                        '[%s] Failure hook error for %s: %s%s',
+                        $time,
+                        $name,
+                        $exception?->getMessage() ?? '',
+                        PHP_EOL,
+                    ));
+                }
+            },
+        );
+
+        $processed = $worker->work($queue, $maxJobs, $sleep, $tries, $stopWhenEmpty, $timeout, $memory);
+
+        fwrite($out, sprintf('Processed %d job(s).%s', $processed, PHP_EOL));
+
+        if ($worker->stoppedForMemory()) {
+            fwrite($err, sprintf('Worker stopped after reaching its %d MB memory limit.%s', $memory, PHP_EOL));
+
+            return Worker::EXIT_MEMORY;
+        }
+
+        return Worker::EXIT_SUCCESS;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function queueFailed(array $args, $out, $err): int
+    {
+        $jobs = $this->queueManager()->failed()->all();
+
+        if ($jobs === []) {
+            fwrite($out, 'No failed jobs. The tape is clean.'.PHP_EOL);
+
+            return 0;
+        }
+
+        $rows = [['ID', 'Queue', 'Job', 'Failed at', 'Error']];
+
+        foreach ($jobs as $failed) {
+            $payload = $failed->getAttribute('payload');
+            $payload = is_array($payload) ? $payload : [];
+            $display = $payload['displayName'] ?? 'Job';
+            $at = $failed->getAttribute('failed_at');
+            $exception = $failed->getAttribute('exception');
+
+            $rows[] = [
+                (string) $failed->getKey(),
+                (string) $failed->getAttribute('queue'),
+                is_string($display) ? $display : 'Job',
+                is_numeric($at) ? date('Y-m-d H:i:s', (int) $at) : '-',
+                $this->truncate(is_string($exception) ? $exception : '-', 60),
+            ];
+        }
+
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function queueRetry(array $args, $out, $err): int
+    {
+        [$positional, $flags] = $this->parse($args);
+        $manager = $this->queueManager();
+        $repository = $manager->failed();
+
+        if ($this->boolFlag($flags, 'all')) {
+            $count = 0;
+
+            foreach ($repository->all() as $failed) {
+                if ($repository->retry($failed, $manager)) {
+                    $count++;
+                }
+            }
+
+            fwrite($out, sprintf('Retried %d failed job(s).%s', $count, PHP_EOL));
+
+            return 0;
+        }
+
+        $id = $positional[0] ?? null;
+
+        if ($id === null) {
+            fwrite($err, 'Usage: brainfuck queue:retry <id> [--all]'.PHP_EOL);
+
+            return 1;
+        }
+
+        $failed = $repository->find($id);
+
+        if ($failed === null) {
+            fwrite($err, "No failed job matches [{$id}].".PHP_EOL);
+
+            return 1;
+        }
+
+        if (! $repository->retry($failed, $manager)) {
+            fwrite($err, "Unable to retry [{$id}]: its payload is not readable.".PHP_EOL);
+
+            return 1;
+        }
+
+        fwrite($out, "Retried [{$id}].".PHP_EOL);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function queueFlush(array $args, $out, $err): int
+    {
+        $count = $this->queueManager()->failed()->flush();
+
+        fwrite($out, sprintf('Flushed %d failed job(s).%s', $count, PHP_EOL));
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function queueClear(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $queue = $this->stringFlag($flags, 'queue', 'default');
+        $count = $this->queueManager()->clear($queue);
+
+        fwrite($out, sprintf('Cleared %d job(s) from the [%s] queue.%s', $count, $queue, PHP_EOL));
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function queueRestart(array $args, $out, $err): int
+    {
+        $cache = $this->foundationApplication()->make(CacheManager::class);
+
+        if (! $cache instanceof CacheManager) {
+            throw new RuntimeException('The cache manager could not be resolved.');
+        }
+
+        $at = RestartSignal::trigger($cache->store());
+
+        fwrite($out, sprintf('Broadcast the queue restart signal at %s.%s', date('Y-m-d H:i:s', $at), PHP_EOL));
+
+        return 0;
+    }
+
+    private function queueManager(): QueueManager
+    {
+        $manager = $this->foundationApplication()->make(QueueManager::class);
+
+        if (! $manager instanceof QueueManager) {
+            throw new RuntimeException('The queue manager could not be resolved.');
+        }
+
+        return $manager;
+    }
+
+    private function restartSignal(): ?RestartSignal
+    {
+        $cache = $this->foundationApplication()->make(CacheManager::class);
+
+        if (! $cache instanceof CacheManager) {
+            return null;
+        }
+
+        return new RestartSignal($cache->store(), time());
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function workflowList(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $executions = $this->workflowManager()->all($this->intFlag($flags, 'limit', 25));
+
+        if ($executions === []) {
+            fwrite($out, 'No workflow runs. Nothing is in flight.'.PHP_EOL);
+
+            return 0;
+        }
+
+        $rows = [['ID', 'Workflow', 'Status', 'Step', 'Updated']];
+
+        foreach ($executions as $execution) {
+            $rows[] = [
+                (string) $execution->getKey(),
+                $execution->workflowClass(),
+                (string) $execution->getAttribute('status'),
+                (string) $execution->step(),
+                (string) $execution->getAttribute('updated_at'),
+            ];
+        }
+
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function workflowShow(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $id = $positional[0] ?? null;
+
+        if ($id === null) {
+            fwrite($err, 'Usage: brainfuck workflow:show <id>'.PHP_EOL);
+
+            return 1;
+        }
+
+        $execution = $this->workflowManager()->findById($id);
+
+        if ($execution === null) {
+            fwrite($err, "No workflow execution matches [{$id}].".PHP_EOL);
+
+            return 1;
+        }
+
+        $input = json_encode($execution->getAttribute('input'), JSON_UNESCAPED_SLASHES);
+        $outputs = json_encode($execution->outputs(), JSON_UNESCAPED_SLASHES);
+        $finished = $execution->getAttribute('finished_at');
+
+        $rows = [
+            ['ID', (string) $execution->getKey()],
+            ['Workflow', $execution->workflowClass()],
+            ['Status', (string) $execution->getAttribute('status')],
+            ['Step', (string) $execution->step()],
+            ['Available at', date('Y-m-d H:i:s', (int) $execution->getAttribute('available_at'))],
+            ['Created', (string) $execution->getAttribute('created_at')],
+            ['Updated', (string) $execution->getAttribute('updated_at')],
+            ['Finished', is_string($finished) && $finished !== '' ? $finished : '-'],
+            ['Error', (string) ($execution->getAttribute('error') ?? '-')],
+            ['Input', $input === false ? '{}' : $input],
+            ['Outputs', $outputs === false ? '{}' : $outputs],
+        ];
+
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function workflowResume(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $stale = $this->intFlag($flags, 'stale', 60);
+        $resumed = $this->workflowManager()->resume($stale);
+
+        fwrite($out, sprintf(
+            'Resumed %d workflow run(s) stalled for more than %d second(s).%s',
+            $resumed,
+            $stale,
+            PHP_EOL,
+        ));
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function workflowCancel(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $id = $positional[0] ?? null;
+
+        if ($id === null) {
+            fwrite($err, 'Usage: brainfuck workflow:cancel <id>'.PHP_EOL);
+
+            return 1;
+        }
+
+        if (! $this->workflowManager()->cancel($id)) {
+            fwrite($err, "No running workflow execution matches [{$id}].".PHP_EOL);
+
+            return 1;
+        }
+
+        fwrite($out, "Cancelled [{$id}].".PHP_EOL);
+
+        return 0;
+    }
+
+    private function workflowManager(): WorkflowManager
+    {
+        $manager = $this->foundationApplication()->make(WorkflowManager::class);
+
+        if (! $manager instanceof WorkflowManager) {
+            throw new RuntimeException('The workflow manager could not be resolved.');
+        }
+
+        return $manager;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function scheduleRun(array $args, $out, $err): int
+    {
+        $runner = $this->scheduleRunner();
+        $clock = new DateTimeImmutable('now', $this->scheduleTimezone($runner));
+        $results = $runner->run($this->applicationSchedule(), $clock);
+
+        if ($results === []) {
+            fwrite($out, 'No scheduled tasks are due.'.PHP_EOL);
+
+            return 0;
+        }
+
+        return $this->reportScheduleResults($results, $out, $err, $clock);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function scheduleList(array $args, $out, $err): int
+    {
+        $runner = $this->scheduleRunner();
+        $schedule = $this->applicationSchedule();
+        $now = new DateTimeImmutable('now', $this->scheduleTimezone($runner));
+
+        if ($schedule->events() === []) {
+            fwrite($out, 'No scheduled events. The calendar is blank.'.PHP_EOL);
+
+            return 0;
+        }
+
+        $rows = [['Expression', 'Task', 'Next due', 'Lock']];
+
+        foreach ($schedule->events() as $event) {
+            $next = $event->nextRun($now, $runner->timezone());
+
+            $rows[] = [
+                $event->expressionString(),
+                $event->summary(),
+                $next === null ? 'never' : $next->format('Y-m-d H:i T'),
+                $event->lockName() === null ? '-' : 'yes',
+            ];
+        }
+
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function scheduleWork(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $cycles = $this->intFlag($flags, 'max-cycles', 0);
+        $interval = max(1, $this->intFlag($flags, 'interval', 60));
+
+        $runner = $this->scheduleRunner();
+        $schedule = $this->applicationSchedule();
+        $timezone = $this->scheduleTimezone($runner);
+
+        fwrite($out, sprintf(
+            'Schedule worker started (timezone %s). Press Ctrl+C to stop.%s',
+            $timezone->getName(),
+            PHP_EOL,
+        ));
+
+        $stop = false;
+
+        if (function_exists('pcntl_async_signals') && function_exists('pcntl_signal')) {
+            pcntl_async_signals(true);
+            $handler = static function () use (&$stop): void {
+                $stop = true;
+            };
+            pcntl_signal(SIGTERM, $handler);
+            pcntl_signal(SIGINT, $handler);
+        }
+
+        $exitCode = 0;
+
+        try {
+            for ($cycle = 0; $cycles === 0 || $cycle < $cycles; $cycle++) {
+                if ($stop) {
+                    break;
+                }
+
+                $now = new DateTimeImmutable('now', $timezone);
+                $results = $runner->run($schedule, $now);
+
+                if ($results !== [] && $this->reportScheduleResults($results, $out, $err, $now) !== 0) {
+                    $exitCode = 1;
+                }
+
+                if ($cycles > 0 && $cycle + 1 >= $cycles) {
+                    break;
+                }
+
+                $wait = $interval === 60 ? 60 - (int) $now->format('s') : $interval;
+                sleep(max(1, $wait));
+            }
+        } finally {
+            if (function_exists('pcntl_signal')) {
+                pcntl_signal(SIGTERM, SIG_DFL);
+                pcntl_signal(SIGINT, SIG_DFL);
+            }
+        }
+
+        return $exitCode;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function scheduleTest(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $number = $positional[0] ?? null;
+
+        if ($number === null || preg_match('/^\d+$/', $number) !== 1) {
+            fwrite($err, 'Usage: brainfuck schedule:test <number>'.PHP_EOL);
+
+            return 1;
+        }
+
+        $events = $this->applicationSchedule()->events();
+        $position = (int) $number;
+
+        if ($position < 1 || ! isset($events[$position - 1])) {
+            fwrite($err, "No scheduled task with number [{$number}]. Run schedule:list first.".PHP_EOL);
+
+            return 1;
+        }
+
+        $runner = $this->scheduleRunner();
+        $clock = new DateTimeImmutable('now', $this->scheduleTimezone($runner));
+
+        return $this->reportScheduleResults([$runner->runNow($events[$position - 1])], $out, $err, $clock);
+    }
+
+    /**
+     * @param  list<TaskResult>  $results
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function reportScheduleResults(array $results, $out, $err, DateTimeImmutable $clock): int
+    {
+        $failed = false;
+
+        foreach ($results as $result) {
+            $time = $clock->format('H:i:s');
+
+            if ($result->status === TaskResult::STATUS_SKIPPED) {
+                fwrite($out, sprintf('[%s] Skipped: %s (%s)%s', $time, $result->description, $result->output, PHP_EOL));
+
+                continue;
+            }
+
+            if ($result->succeeded()) {
+                fwrite($out, sprintf('[%s] Ran: %s (%.0f ms)%s', $time, $result->description, $result->duration * 1000, PHP_EOL));
+
+                if ($result->output !== '') {
+                    fwrite($out, '  '.$result->output.PHP_EOL);
+                }
+
+                continue;
+            }
+
+            $failed = true;
+            fwrite($err, sprintf('[%s] Failed: %s (exit %d)%s', $time, $result->description, $result->exitCode, PHP_EOL));
+
+            if ($result->output !== '') {
+                fwrite($err, '  '.$result->output.PHP_EOL);
+            }
+        }
+
+        return $failed ? 1 : 0;
+    }
+
+    private function scheduleRunner(): ScheduleRunner
+    {
+        return new ScheduleRunner($this->foundationApplication());
+    }
+
+    private function applicationSchedule(): Schedule
+    {
+        $path = $this->root.'/app/schedule.php';
+
+        if (! is_file($path)) {
+            return new Schedule();
+        }
+
+        $schedule = (static function (string $schedulePath): mixed {
+            return require $schedulePath;
+        })($path);
+
+        if (! $schedule instanceof Schedule) {
+            throw new RuntimeException('app/schedule.php must return a Schedule instance.');
+        }
+
+        return $schedule;
+    }
+
+    private function scheduleTimezone(ScheduleRunner $runner): DateTimeZone
+    {
+        return new DateTimeZone($runner->timezone() ?? date_default_timezone_get());
+    }
+
+    private function truncate(string $value, int $limit): string
+    {
+        if (strlen($value) <= $limit) {
+            return $value;
+        }
+
+        return substr($value, 0, $limit - 3).'...';
+    }
+
+    /**
      * @param  list<list<string>>  $rows
      * @param  resource  $out
      */
@@ -630,8 +1281,8 @@ PHP;
     /** @param  resource  $out */
     private function help($out): int
     {
-        fwrite($out, <<<'HELP'
-Laravel Brainfuck 0.1.0
+        fwrite($out, sprintf(<<<'HELP'
+Laravel Brainfuck %s
 Batteries included. Sanity optional.
 
 Usage:
@@ -650,6 +1301,20 @@ Commands:
   db:seed             Run database seeders
   make:migration      Create a migration file
   make:model          Create a model
+  queue:work          Process queued jobs
+  queue:failed        List failed jobs
+  queue:retry         Re-push failed jobs
+  queue:flush         Delete all failed jobs
+  queue:clear         Delete pending jobs on a queue
+  queue:restart       Tell running workers to restart
+  workflow:list       List workflow runs
+  workflow:show       Show one workflow run
+  workflow:resume     Re-dispatch stalled workflow runs
+  workflow:cancel     Cancel a running workflow
+  schedule:run        Run the scheduled tasks that are due
+  schedule:list       List scheduled tasks and their next run
+  schedule:work       Run the scheduler in the foreground
+  schedule:test <n>   Run one scheduled task now
   about               Show application details
   hello               A small demonstration
   version             Show the version
@@ -667,10 +1332,23 @@ Options:
   --step=<n>          Batches to roll back (default: 1)
   --seed              Seed after migrating
   --class=<name>      Seeder class for db:seed
+  --queue=<name>      Queue name (default: default)
+  --once              Process a single job and stop
+  --max-jobs=<n>      Stop after this many jobs (default: no limit)
+  --sleep=<seconds>   Wait between empty polls (default: 1)
+  --tries=<n>         Override each job's max attempts (default: payload)
+  --timeout=<seconds> Job timeout (default: 60, 0 disables)
+  --memory=<mb>       Restart the worker above this memory use (default: 128)
+  --backoff=<seconds> Base delay before a retry (default: 1)
+  --stop-when-empty   Stop as soon as the queue is empty
+  --all               Apply a queue command to every failed job
+  --stale=<seconds>   Age before workflow:resume re-dispatches a run (default: 60)
+  --limit=<n>         Rows returned by workflow:list (default: 25)
+  --max-cycles=<n>    Cycles for schedule:work; 0 runs forever (default: 0)
+  --interval=<secs>   Seconds between schedule:work cycles (default: 60)
 
 Every other byte is a comment. You are welcome.
-HELP
-        );
+HELP, self::VERSION).PHP_EOL);
 
         return 0;
     }
@@ -753,6 +1431,12 @@ HELP
         }
 
         return (int) $value;
+    }
+
+    /** @param  array<string, string|bool>  $flags */
+    private function boolFlag(array $flags, string $key): bool
+    {
+        return ($flags[$key] ?? false) === true;
     }
 
     private function path(string $path): string

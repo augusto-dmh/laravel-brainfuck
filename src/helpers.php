@@ -7,7 +7,10 @@ use Laravel\Brainfuck\Config\Repository;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Foundation\Application;
 use Laravel\Brainfuck\Http\Client\Client;
+use Laravel\Brainfuck\Queue\Job;
+use Laravel\Brainfuck\Queue\QueueManager;
 use Laravel\Brainfuck\Support\Env;
+use Laravel\Brainfuck\Workflow\WorkflowManager;
 
 if (! function_exists('app')) {
     /**
@@ -93,6 +96,48 @@ if (! function_exists('http')) {
         }
 
         return $client;
+    }
+}
+
+if (! function_exists('queue')) {
+    /**
+     * Resolve the queue manager.
+     */
+    function queue(): QueueManager
+    {
+        $manager = app(QueueManager::class);
+
+        if (! $manager instanceof QueueManager) {
+            throw new RuntimeException('The queue manager could not be resolved.');
+        }
+
+        return $manager;
+    }
+}
+
+if (! function_exists('dispatch')) {
+    /**
+     * Push a job onto the default queue and return its id.
+     */
+    function dispatch(Job $job): string
+    {
+        return queue()->push($job);
+    }
+}
+
+if (! function_exists('workflow')) {
+    /**
+     * Resolve the workflow manager.
+     */
+    function workflow(): WorkflowManager
+    {
+        $manager = app(WorkflowManager::class);
+
+        if (! $manager instanceof WorkflowManager) {
+            throw new RuntimeException('The workflow manager could not be resolved.');
+        }
+
+        return $manager;
     }
 }
 

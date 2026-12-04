@@ -22,12 +22,14 @@ use Laravel\Brainfuck\Http\CookieJar;
 use Laravel\Brainfuck\Http\UrlSigner;
 use Laravel\Brainfuck\Mail\MailManager;
 use Laravel\Brainfuck\Notifications\NotificationSender;
+use Laravel\Brainfuck\Queue\QueueManager;
 use Laravel\Brainfuck\Session\FileHandler;
 use Laravel\Brainfuck\Session\Handler;
 use Laravel\Brainfuck\Session\Manager as SessionManager;
 use Laravel\Brainfuck\Support\Container;
 use Laravel\Brainfuck\Support\Env;
 use Laravel\Brainfuck\Support\Facades\Facade;
+use Laravel\Brainfuck\Workflow\WorkflowManager;
 use RuntimeException;
 
 /**
@@ -205,7 +207,9 @@ final class Application
                 throw new RuntimeException('The mail manager could not be resolved.');
             }
 
-            return new NotificationSender($mail);
+            $queue = $this->make(QueueManager::class);
+
+            return new NotificationSender($mail, $queue instanceof QueueManager ? $queue : null);
         });
         $this->container->singleton(UrlSigner::class, function (): UrlSigner {
             $key = $this->config->get('app.key', '');
@@ -226,6 +230,8 @@ final class Application
 
             return new SocialManager($http);
         });
+        $this->container->singleton(QueueManager::class, fn (): QueueManager => new QueueManager($this));
+        $this->container->singleton(WorkflowManager::class, fn (): WorkflowManager => new WorkflowManager($this));
 
         Facade::setApplication($this);
     }

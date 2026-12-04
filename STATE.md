@@ -1,98 +1,110 @@
 # STATE
 
-**Current phase:** 4 — Queues, workflows and scheduling
-**Last gate:** Phase 3 done: 411 tests, 1979 assertions, PHPStan level 8 clean, HTTP/CLI/serve/auth/HTTP-client smoke green.
+**Current phase:** 5 — Events, broadcasting and pages
+**Last gate:** Phase 4 done: 471 tests, 2540 assertions, PHPStan level 8 clean,
+and the HTTP, auth, CLI, serve, HTTP-client and queue smoke scripts green.
 
-## Phase 1 work
+## Session constraint (owner, 2026-12-04)
+
+Sessions and subagents on this project must run on a zero-cost model. The
+pricing catalog lists `opencode-go/glm-5.4` and `opencode-go/minimax-m4` as
+billed. The zero-cost model used so far is `opencode/deepseek-v4.1-flash-free`.
+
+## Completed phases
+
+| Phase | Scope | Result |
+|---|---|---|
+| 0 | HTTP, parser, interpreter, compiler, Blade, CLI, demo | Done, v0.1, 170 tests |
+| 1 | Container, config, database, query builder, schema, migrations, models, relations, seeders | Done, v0.2, 240 tests |
+| 2 | Sessions, cookies, CSRF, validation, hashing, auth, authorization | Done, v0.3, 301 tests |
+| 3 | Cache, storage, uploads, mail, notifications, reset mail, verification, signed URLs, HTTP client, social login | Done, v0.4, 411 tests |
+| 4 | Queues, failed jobs, queued notifications, durable workflows, scheduler | Done, v0.5, 471 tests |
+
+## Phase 4 delivered
 
 | Slice | Files | State |
 |---|---|---|
-| Foundation | `src/Support/Container.php`, `src/Config/Repository.php`, `src/Support/Env.php`, `src/Foundation/Application.php`, `src/helpers.php`, facades | Done |
-| Database core | `src/Database/Connection.php`, `DatabaseManager.php`, `QueryBuilder.php` | Done |
-| Schema + migrations | `src/Database/Schema/*`, `src/Database/Migrations/Migrator.php` | Done |
-| Models | `src/Database/Model.php`, `ModelQuery.php`, `Relations/*`, `Seeder.php` | Done |
-| CLI / config / demo | `config/*.php`, `.env.example`, `src/Console/Application.php`, `app/Models`, `database/*`, routes | Done |
+| Queue core | `src/Queue/*`, `config/queue.php`, jobs migration, `Queue` facade, `queue()`/`dispatch()` | Done |
+| Worker | timeouts, stop signals, memory limit, restart signal, failure hook, reporter | Done |
+| CLI | `queue:work`, `queue:failed`, `queue:retry`, `queue:flush`, `queue:clear`, `queue:restart` | Done |
+| Queued notifications | `ShouldQueue`, `Queueable`, `SendQueuedNotifications`, `notifyNow()` | Done |
+| Workflows | `src/Workflow/*`, `workflow_executions` migration, four CLI commands | Done |
+| Scheduler | `src/Schedule/*`, `src/Support/FileLock.php`, `config/schedule.php`, `app/schedule.php`, four CLI commands | Done |
+| Proof | `scripts/queue-smoke.php`: real migrations, queue, worker, workflow and scheduler, 18 checks | Done |
 
-## Phase 2 work
+## Decisions that bind the implementation
 
-| Slice | Files | State |
-|---|---|---|
-| Cookies + sessions | `src/Http/Cookie.php`, `CookieJar.php`, `src/Session/*`, `StartSession` | Done |
-| CSRF | `src/Http/Middleware/VerifyCsrfToken.php`, `Store` token | Done |
-| Validation | `src/Validation/Validator.php`, `ValidationException.php`, `Request::validate` | Done |
-| Hashing | `src/Hashing/Hasher.php`, `config/hashing.php`, `Hash` facade | Done |
-| Auth | `src/Auth/*`, `app/Models/User.php`, users migration, `UserSeeder`, `config/auth.php` | Done |
-| Authorization | `src/Auth/Access/*`, `Auth`/`Gate` facades, `Authenticate`, `RedirectIfAuthenticated` | Done |
-| Demo | login/register/dashboard/logout routes and Brainfuck templates | Done |
+- Host infrastructure stays in PHP; Brainfuck remains the application and view
+  language. Go and Rust runtimes also provide SQL, queues and crypto.
+- Default database is SQLite; MySQL and PostgreSQL are configuration options.
+- Migrations are anonymous classes returning `up()`/`down()`; the runner tracks
+  batches.
+- Models are active-record with casts, timestamps, mass assignment and relations.
+- Sessions are file-backed and rotate their id on login and logout; remember-me
+  tokens are stored as SHA-256 hashes.
+- Validation failures redirect back with flashed errors, or return 422 JSON.
+- Cache drivers are array, file and database; filesystem paths are relative and
+  traversal-safe; mail has array, log and SMTP transports; SMTP supports
+  STARTTLS and AUTH LOGIN.
+- Password reset and email verification tokens are SHA-256 hashes, expire and
+  are consumed once.
+- Notifications resolve channels at runtime; queued notifications push
+  `SendQueuedNotifications` and `notifyNow()` bypasses the queue.
+- Signed URLs use HMAC-SHA256 with optional expiry; failures are 403.
+- The HTTP client uses PHP streams, verifies TLS and retries connection failures
+  and 5xx responses.
+- Social login is OAuth 2.0 authorization-code with session state; GitHub
+  fetches a verified email when the profile hides it.
 
-## Phase 3 work
+## Phase 4 design decisions (probes run on 2026-12-04, WSL PHP 8.3.6)
 
-| Slice | Files | State |
-|---|---|---|
-| Cache | `src/Cache/*`, `config/cache.php`, cache migration, `Cache` facade, `cache()` helper | Done |
-| Filesystem | `src/Filesystem/*`, `config/filesystems.php`, `Storage` facade | Done |
-| Uploads | `src/Http/UploadedFile.php`, `Request::file()`, `file`/`image`/`mimes` rules | Done |
-| Mail | `src/Mail/*`, `config/mail.php`, `Mail` facade, MIME, SMTP/log/array transports | Done |
-| Password reset | `src/Auth/Passwords/*`, reset/forgot routes, `ResetPassword` mailable | Done |
-| Email verification | `src/Auth/Verification/*`, verification routes, `VerifyEmail` mailable | Done |
-| Notifications | `src/Notifications/*`, `notifications` migration, `Notification` facade | Done |
-| Signed URLs | `src/Http/UrlSigner.php`, `ValidateSignature`, `Request::fullUrl()` | Done |
-| HTTP client | `src/Http/Client/*`, `config/http.php`, `Http` facade, `http()` helper | Done |
-| Social login | `src/Auth/Social/*`, `config/services.php`, GitHub/Google drivers, demo routes | Done |
+- **Job timeouts.** A SIGALRM handler that throws into the running job
+  interrupted `sleep()` and a busy loop at exactly the timeout. The handler
+  re-arms a second alarm that exits the process if the job swallows the
+  exception (probe: exit 9). Without `pcntl`, an overrun is detected when the
+  job returns and handled as a failed attempt.
+- **Worker stop.** SIGTERM and SIGINT set a stop flag checked between jobs;
+  `sleep()` returns early on a signal. Handlers are restored when `work()`
+  returns.
+- **Job order.** `jobs.id` is a UUIDv7 with 12 sequence bits, so `ORDER BY id` is
+  first in, first out without an auto-increment column on any driver.
+- **Overlap locks.** Advisory `flock()` files under `storage/framework/locks`;
+  exclusive across processes on ext4 and on the project's drvfs storage, and
+  released when the holder exits. `Cache\Repository::add()` is check-then-write
+  and must not be used as a lock.
+- **Workflows.** One `workflow_executions` row per run. Each step job checks
+  `status = running` and `step = position`, checkpoints its output, then
+  dispatches the next position; sleeps become a delayed job plus an
+  `available_at` on the run, which is the source of truth. The completion hook
+  is its own position. `failed()` marks the run failed and calls the failure
+  hook. Duplicate jobs are no-ops.
+- **Scheduler.** Five-field cron with lists, ranges, steps and names; the
+  either-match rule applies when day-of-month and weekday are both restricted.
+  Command events run in-process through the console application and their output
+  is captured. `withoutOverlapping()` and `onOneServer()` share one lock.
+- **Test notes.** `queue:work` in the suite needs `--memory=0`, because the
+  PHPUnit process itself exceeds the 128 MB default and the worker then exits
+  with code 12. `schedule:work` accepts `--max-cycles` and `--interval` so the
+  loop is testable without waiting a minute.
+- **Shell on Windows.** Run PHP through WSL. Put loops and `$variables` in a
+  script file; inline `wsl -e bash -lc` commands lose them.
 
-## Decisions
+## Phase 5 plan
 
-- Host infrastructure stays in PHP; Brainfuck remains the application/view language. This matches how Go/Rust runtimes provide SQL, queues and crypto.
-- Default local database is SQLite; MySQL and PostgreSQL are configuration options with the same query builder.
-- Migrations are anonymous-class PHP files returning `up()`/`down()`; the runner tracks batches.
-- Models are active-record and use the default connection unless a `$connection` property names another.
-- Config is loaded from `config/*.php`; `.env` supplies environment overrides.
-- No PHPUnit database package; tests use in-memory or temp-file SQLite directly.
-- Sessions use the file driver and rotate the id on login and logout; remember-me tokens are stored as SHA-256 hashes.
-- Validation failures redirect back with flashed errors and old input for HTML, or return 422 JSON for API requests.
-- Authorization failures render a 403 page or JSON 403.
-- Cache drivers are array, file and database; file writes are atomic and
-  increments take an advisory lock.
-- Filesystem paths are always relative to their disk; absolute paths, NUL bytes,
-  `..` segments and root deletes are rejected.
-- Mail messages are immutable clones; the SMTP transport supports STARTTLS and
-  AUTH LOGIN and dot-stuffs message bodies.
-- Password reset and email verification tokens are stored as SHA-256 hashes,
-  expire on a clock and are consumed once.
-- Notifications resolve channels at runtime; mail recipients come from an
-  explicit message, a route override or the notifiable's email attribute.
-- Signed URLs are HMAC-SHA256 over the URL without the signature, with an
-  optional expiry; tampering or expiry yields 403.
-- The HTTP client uses PHP streams with TLS verification, no production
-  dependency; retries cover connection failures and 5xx responses.
-- Social login implements OAuth 2.0 authorization-code with session state;
-  GitHub fetches a verified email when the profile hides it.
-
-## Phase 3 plan
-
-1. ~~Cache repository with array, file and database drivers; `remember`, `forever`, increment.~~
-2. ~~Filesystem abstraction, local disk, uploads and MIME checks.~~
-3. ~~Mail transports (log, file, SMTP), Mailable objects and Brainfuck-rendered mail views.~~
-4. ~~Password reset and email verification on top of the mail layer.~~
-5. ~~Signed URLs and signature validation middleware.~~
-6. ~~Notifications over mail and database channels.~~
-7. ~~Social login drivers behind a contract, with runtime custom providers for tests.~~
-8. ~~HTTP client with JSON/form bodies, auth, retries and response helpers.~~
-9. ~~Gate: full suite, PHPStan, smoke and commit.~~
-
-## Phase 4 plan
-
-1. Database queue with push, reserve, release, delete, attempts, backoff and a
-   failed-jobs table.
-2. `queue:work`, `queue:failed`, `queue:retry` and `queue:flush`.
-3. Jobs as PHP classes and Brainfuck programs with serialized payloads.
-4. Durable workflows: steps, checkpoints, sleeps, resume and failure handling.
-5. Scheduler: cron expressions, `schedule:run`, `schedule:work`, overlap locks.
+1. Event dispatcher: listeners, wildcards, subscribers, queued listeners on the
+   existing queue, `Event` facade and `event()` helper.
+2. Broadcasting over Server-Sent Events with channel authorization, backed by
+   append-only channel logs under `storage/framework/broadcast`, so a worker and
+   the web process can talk without a service.
+3. Inertia-style page responses: component plus props JSON, with a rendered
+   Brainfuck shell for full page loads.
+4. Pagination over the query and model builders with preserved query strings.
+5. Fragment rendering for partial page updates.
 
 ## Next actions
 
-1. Build the queue contracts, database driver, worker and CLI commands.
-2. Add job serialization, Brainfuck job handlers and tests.
-3. Build durable workflows on top of the queue.
-4. Add the scheduler and overlap protection.
-5. Run `composer check`, all smoke tests and commit Phase 4.
+1. Build the event dispatcher and its tests.
+2. Add the SSE broadcaster, channel authorization and a live endpoint.
+3. Add page responses, pagination and fragments with tests.
+4. Update README, ROADMAP and STATE; run `composer check` and the smoke scripts;
+   commit Phase 5.

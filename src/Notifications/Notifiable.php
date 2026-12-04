@@ -17,6 +17,19 @@ trait Notifiable
 {
     public function notify(Notification $notification): void
     {
+        $this->sender()->send($this, $notification);
+    }
+
+    /**
+     * Deliver a notification immediately, even when it implements ShouldQueue.
+     */
+    public function notifyNow(Notification $notification): void
+    {
+        $this->sender()->sendNow($this, $notification);
+    }
+
+    private function sender(): NotificationSender
+    {
         $application = Application::instance();
 
         if ($application === null) {
@@ -29,7 +42,7 @@ trait Notifiable
             throw new RuntimeException('The notification sender could not be resolved.');
         }
 
-        $sender->send($this, $notification);
+        return $sender;
     }
 
     /**

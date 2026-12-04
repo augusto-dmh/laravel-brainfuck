@@ -10,8 +10,11 @@ This is a real framework, not a landing page. Routing, middleware, request and
 response objects, a service container, configuration, a PDO database layer with
 models, migrations and relations, sessions, CSRF protection, validation,
 password hashing, authentication, gates and policies, HTML-escaping views, a
-template compiler, an ahead-of-time Brainfuck-to-PHP compiler, an artisan-style
-CLI, a development server, and a PHPUnit suite that proves the whole thing works.
+template compiler, an ahead-of-time Brainfuck-to-PHP compiler, cache, storage and
+uploads, mail, notifications, password reset and email verification, signed URLs
+and an HTTP client, social login, a database queue with workers and failed jobs,
+durable workflows, a cron scheduler, an artisan-style CLI, a development server,
+and a PHPUnit suite that proves the whole thing works.
 
 > The framework is PHP. The application logic is Brainfuck. Obviously.
 
@@ -20,7 +23,9 @@ CLI, a development server, and a PHPUnit suite that proves the whole thing works
 - PHP 8.2 or newer
 - Composer
 - PDO SQLite (bundled with PHP); MySQL and PostgreSQL are configuration options
-- No services, no queues, no mercy
+- `pcntl` for hard job timeouts and graceful worker shutdown; without it,
+  overruns are still detected after the job returns
+- No services, no daemons and no mercy
 
 ## Quick start
 
@@ -330,6 +335,146 @@ verifies the session state, links or creates the user, marks the email verified
 and signs them in. Providers without credentials render a 503 page instead of
 pretending to work.
 
+## Queues, workflows and scheduling
+
+### Queues
+
+Jobs are plain PHP classes with a `handle()` method, or Brainfuck programs
+through `BrainfuckJob`. Payloads are serialized and stored by the driver, so a
+job survives a restart and carries its own `maxTries` and `timeout`.
+
+```php
+use Laravel\Brainfuck\Queue\Job;
+
+final class SendDigest implements Job
+{
+    public function __construct(private readonly string $email) {}
+
+    public function handle(): void
+    {
+        // Real work.
+    }
+}
+
+dispatch(new SendDigest('reader@example.com'));           // default connection
+queue()->later(300, new SendDigest('later@example.com')); // delayed
+```
+
+- Connections: `sync` (runs in the current process) and `database`.
+- The database driver reserves a row with an atomic conditional `UPDATE`, so two
+  workers cannot own the same job, and a reservation older than `retry_after`
+  becomes available again.
+- Job ids are UUIDv7, so `ORDER BY id` is first in, first out without an
+  auto-increment column, on SQLite, MySQL and PostgreSQL alike.
+- Failures are retried with a backoff of `backoff × attempts`, then recorded in
+  `failed_jobs`, and the job's `failed(Throwable)` hook runs when it implements
+  `HandlesFailures`.
+
+`queue:work` processes jobs until it is stopped:
+
+```
+php artisan queue:work [--queue=default] [--once] [--max-jobs=...] [--sleep=1]
+                       [--tries=...] [--timeout=60] [--memory=128] [--backoff=1]
+                       [--stop-when-empty]
+```
+
+- Timeouts use `pcntl` SIGALRM: the handler throws a `TimeoutException` into the
+  job, and a second alarm exits the process if the job swallows it. Without
+  `pcntl`, an overrun is detected when the job returns and handled as a failed
+  attempt.
+- `SIGTERM` and `SIGINT` stop the worker after the current job. `--memory`
+  restarts it above the limit (exit code 12).
+- `queue:restart` writes a timestamp that every worker reads, so a deploy can
+  retire old workers once they finish their current job.
+- `queue:failed`, `queue:retry <id|--all>`, `queue:flush` and `queue:clear` cover
+  inspection and recovery.
+
+A Brainfuck program is a job too:
+
+```php
+use Laravel\Brainfuck\Queue\Jobs\BrainfuckJob;
+
+dispatch(new BrainfuckJob('++++++++[>++++++++<-]>+.', '', storage_path('logs/hello.log')));
+```
+
+### Queued notifications
+
+A notification implements `ShouldQueue` and uses the `Queueable` trait; the
+sender pushes a `SendQueuedNotifications` job instead of delivering, and
+`notifyNow()` bypasses the queue.
+
+```php
+final class InvoicePaid extends Notification implements ShouldQueue
+{
+    use Queueable;
+
+    public function via(object $notifiable): array { return ['mail', 'database']; }
+    public function toMail(object $notifiable): Message { /* ... */ }
+    public function toDatabase(object $notifiable): array { return ['invoice' => 42]; }
+}
+
+$user->notify((new InvoicePaid())->delay(60)->onQueue('mail')->tries(5));
+```
+
+A `failed(Throwable $exception)` method on the notification runs when the job
+exhausts its attempts.
+
+### Workflows
+
+A workflow is a durable run of ordered steps. The run lives in
+`workflow_executions`; each completed step checkpoints its output and the next
+position before the next job is dispatched, so a crash loses at most the step in
+flight, and `workflow:resume` re-dispatches stalled runs.
+
+```php
+use Laravel\Brainfuck\Workflow\Workflow;
+use Laravel\Brainfuck\Workflow\WorkflowDefinition;
+
+final class PublishPost extends Workflow
+{
+    public function definition(): WorkflowDefinition
+    {
+        return (new WorkflowDefinition())
+            ->step('render', fn ($context) => render_the_post($context->inputValue('id')))
+            ->program('banner', '++++++++[>++++++++<-]>+.')   // Brainfuck step
+            ->sleep(30)
+            ->step('publish', fn ($context) => publish($context->output('render')))
+            ->then(fn (array $outputs) => ['published' => count($outputs)])
+            ->catch(fn ($failure) => report($failure->exception));
+    }
+}
+
+$run = workflow()->start(new PublishPost(['id' => 7]));
+```
+
+Steps receive a `StepContext` with the run's `input()`, any step's `output()`,
+the previous output and the execution. A `program()` step runs a Brainfuck
+program whose input is the previous output when that output is a string.
+`workflow:list`, `workflow:show <id>`, `workflow:resume` and `workflow:cancel <id>`
+inspect and control runs. Every step write is conditional on the run still being
+at that position, so duplicate jobs are no-ops.
+
+### Scheduling
+
+`app/schedule.php` returns a `Schedule`. `schedule:run` runs what is due (point a
+cron entry at it every minute); `schedule:work` loops in the foreground;
+`schedule:list` shows the next run of each task; `schedule:test <n>` runs one
+task immediately.
+
+```php
+$schedule->call(fn () => cache()->forget('report'))->everyFiveMinutes();
+$schedule->command('queue:work --once')->everyMinute()->withoutOverlapping();
+$schedule->job(new RebuildIndex())->dailyAt('03:30');
+$schedule->exec('git -C /srv/app pull')->hourly();
+```
+
+The cron parser handles `*`, lists, ranges, steps and month/weekday names, and
+applies the standard either-match rule when both day-of-month and weekday are
+restricted. Events support `when()`, `environments()`, `timezone()`,
+`withoutOverlapping()` and `onOneServer()`. Overlap locks are advisory `flock()`
+locks under `storage/framework/locks`: the operating system releases them if the
+holder dies, so there is no stale-lock timeout to tune.
+
 ## The HTTP kernel
 
 ```php
@@ -397,6 +542,20 @@ php artisan migrate:fresh [--seed]
 php artisan db:seed [--class=...]
 php artisan make:migration <name>
 php artisan make:model <name>
+php artisan queue:work [--queue=...] [--once] [--stop-when-empty] [--tries=...]
+php artisan queue:failed
+php artisan queue:retry <id|--all>
+php artisan queue:flush
+php artisan queue:clear [--queue=...]
+php artisan queue:restart
+php artisan workflow:list [--limit=...]
+php artisan workflow:show <id>
+php artisan workflow:resume [--stale=60]
+php artisan workflow:cancel <id>
+php artisan schedule:run
+php artisan schedule:list
+php artisan schedule:work [--max-cycles=...] [--interval=...]
+php artisan schedule:test <n>
 php artisan about
 php artisan bf:hello
 ```
@@ -413,8 +572,11 @@ composer check       # both
 
 The suite covers the parser, interpreter, compiler parity, template escaping and
 caching, routing, middleware, handler injection, error handling, sessions,
-cookies, CSRF, validation, hashing, authentication, gates, the CLI, and the demo
-application over real HTTP semantics.
+cookies, CSRF, validation, hashing, authentication, gates, cache, storage, mail,
+notifications, password reset, email verification, signed URLs, the HTTP client,
+social login, the queue and its worker, failed jobs, queued notifications,
+workflows, the cron parser and the scheduler, the CLI, and the demo application
+over real HTTP semantics.
 
 End-to-end verification against a real server and the real CLI:
 
@@ -423,6 +585,8 @@ bash scripts/smoke.sh
 bash scripts/cli-smoke.sh
 bash scripts/serve-smoke.sh
 bash scripts/auth-smoke.sh
+bash scripts/http-client-smoke.sh
+bash scripts/queue-smoke.sh
 ```
 
 ## Architecture

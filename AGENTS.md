@@ -20,6 +20,10 @@ php artisan bf:compile programs/hello.bf --output=programs/hello.min.bf
 php artisan migrate --seed
 php artisan migrate:fresh --seed
 php artisan db:seed
+php artisan queue:work --stop-when-empty
+php artisan queue:failed
+php artisan workflow:list
+php artisan schedule:list
 php artisan about
 ```
 

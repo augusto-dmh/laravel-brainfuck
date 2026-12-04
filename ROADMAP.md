@@ -18,7 +18,7 @@ handlers and jobs.
 | 1 | Container, config, env, facades, database, query builder, schema, migrations, models, relations, seeders | **Done** (`v0.2`, 240 tests) |
 | 2 | Sessions, cookies, CSRF, validation, authentication, authorization | **Done** (`v0.3`, 301 tests) |
 | 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, signed URLs, HTTP client, social login | **Done** (`v0.4`, 411 tests) |
-| 4 | Queues, failed jobs, durable workflows, scheduling | Planned |
+| 4 | Queues, failed jobs, durable workflows, scheduling | **Done** (`v0.5`, 471 tests) |
 | 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | Planned |
 | 6 | Testing kit, generators, docs site, demo blog, CI, packaging | Planned |
 
@@ -118,6 +118,17 @@ are intentionally deferred to Phase 4, where the queue exists.
 - Jobs as PHP classes or Brainfuck programs with serialized payloads.
 - Durable workflows: steps, checkpoints, sleeps, resume after restart, failure handling.
 - Scheduler: cron expressions, `schedule:run`, `schedule:work`, overlap protection.
+
+**Delivered.** `v0.5`. Database and sync queues with UUIDv7 ordering, an atomic
+reservation, retries with backoff, a failed-jobs table, timeouts through `pcntl`
+with an elapsed-time fallback, graceful SIGTERM/SIGINT shutdown, memory-limited
+restarts and a cooperative `queue:restart` signal. Queued notifications with
+delay, queue name, tries and timeout. Durable workflows with ordered steps,
+Brainfuck steps, sleeps, checkpoints, completion and failure hooks, resume and
+cancel. A five-field cron parser and a scheduler with callback, command, job and
+shell events, filters, environments, timezones and `flock()` overlap protection.
+Gate result: `471 tests, 2540 assertions`, PHPStan level 8 clean, and the queue
+smoke script proves migrations, queue, workflow and scheduler end to end.
 
 ## Phase 5 — Events, real-time, pages
 
