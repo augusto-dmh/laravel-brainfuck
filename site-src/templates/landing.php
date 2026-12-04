@@ -14,7 +14,7 @@ function landing_body(): string
         <div class="hero-inner">
             <div class="hero-copy">
                 <p class="eyebrow"><span class="live-dot"></span> v1.0.0 · PHP 8.2+ · 8 instructions</p>
-                <h1>Laravel, reimagined<br>in <span class="red">Brainfuck</span>.</h1>
+                <h1>Laravel, reimagined<br>in <span class="red" aria-label="Brainfuck" title="Brainfuck">Brainf***</span>.</h1>
                 <p class="hero-lede">
                     A full-stack Brainfuck framework for the most ambitious applications of
                     tomorrow. Routing, sessions, models, queues, workflows and views, powered by
