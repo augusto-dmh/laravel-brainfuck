@@ -370,20 +370,23 @@
         <span class="eyebrow">04 — Honest performance</span>
         <h2>Raw speed.<br>Emotional latency.</h2>
         <p class="section-lede">
-            Laravel Rust handles 1,774 requests per second. Laravel Brainfuck handles one
-            request at a time, and it thinks about every byte. The comparison is not close,
-            but neither is the commitment.
+            Laravel Rust handles 1,774 requests per second. Laravel Brainfuck handles 272
+            in-process, while rendering this 25 KB page as compiled Brainfuck: 3.7 ms per
+            request with no network in the way. The comparison is not close, but neither is
+            the commitment.
         </p>
 
         <div class="bench mono">
-            <div class="bench-row"><span>Framework</span><span>Relative throughput</span><span>Vibe</span></div>
-            <div class="bench-row"><span>Laravel PHP</span><span class="bar"><i style="width: 24%"></i></span><span>97 req/s</span></div>
+            <div class="bench-row"><span>Framework</span><span>Relative throughput</span><span>Measured</span></div>
+            <div class="bench-row"><span>Laravel PHP</span><span class="bar"><i style="width: 6%"></i></span><span>97 req/s</span></div>
             <div class="bench-row"><span>Laravel Rust</span><span class="bar"><i style="width: 100%"></i></span><span>1,774 req/s</span></div>
-            <div class="bench-row"><span>Laravel Brainfuck</span><span class="bar"><i style="width: 3%"></i></span><span>eventually</span></div>
+            <div class="bench-row"><span>Laravel Brainfuck</span><span class="bar"><i style="width: 15%"></i></span><span>272 req/s*</span></div>
         </div>
         <p class="muted" style="margin-top: 14px; font-size: 13px;">
-            Laravel PHP and Laravel Rust figures are from laravel.com/rust. The last row is a
-            joke, but the HTTP kernel is real. Benchmarks are left as an exercise for the tape.
+            Laravel PHP and Laravel Rust figures are HTTP, from laravel.com/rust. Laravel
+            Brainfuck is measured in-process with <code>php scripts/bench.php</code> on PHP
+            8.3: a real number and an unfair comparison, which is the most honest kind. The
+            socket overhead is left to the socket. Requests per second, not promises per second.
         </p>
     </section>
 
