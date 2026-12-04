@@ -5,6 +5,7 @@
 <a href="https://www.php.net"><img src="https://img.shields.io/badge/php-8.2%2B-777bb4" alt="PHP 8.2+"></a>
 <a href="composer.json"><img src="https://img.shields.io/badge/phpstan-level%208-2f9e44" alt="PHPStan level 8"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c6ef5" alt="MIT license"></a>
+<a href="https://augusto-dmh.github.io/laravel-brainfuck/"><img src="https://img.shields.io/badge/site-live-ff2d20" alt="Live site"></a>
 <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-read%20the%20tape-ff2d20" alt="Documentation"></a>
 </p>
 
@@ -23,6 +24,9 @@ system and no quarterly roadmap.
 This repository is both the framework (`src/`) and a complete demo application
 (`app/`, `config/`, `database/`, `public/`). The landing page is itself a compiled
 Brainfuck template. Version **1.0.0** ships the whole stack.
+
+The documentation site is live at
+<https://augusto-dmh.github.io/laravel-brainfuck/>.
 
 Laravel Brainfuck handles the work that most web applications share, such as:
 
