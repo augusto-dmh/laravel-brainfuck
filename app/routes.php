@@ -25,6 +25,10 @@ use Laravel\Brainfuck\Support\Facades\Password;
 use Laravel\Brainfuck\Support\Facades\Social;
 use App\Models\Post;
 use App\Models\User;
+use App\Events\NotePublished;
+use Laravel\Brainfuck\Broadcasting\BroadcastManager;
+use Laravel\Brainfuck\Page\Page;
+use Laravel\Brainfuck\Support\Facades\Broadcast;
 
 $machine = new Machine();
 $template = new Template($machine);
@@ -769,6 +773,112 @@ HTML, ['message' => $message]);
 
     return Response::redirect('/dashboard');
 })->middleware([RedirectIfAuthenticated::class]);
+
+$router->get('/live', function (Request $request) use ($template): Response {
+    $messages = Broadcast::messages('notes');
+    $last = $messages === [] ? 0 : $messages[count($messages) - 1]->id;
+
+    return Response::html($template->render(<<<'HTML'
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Live notes</title>
+    <style>
+        body { font: 16px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; margin: 48px auto; padding: 0 24px; }
+        li { margin: 4px 0; }
+        form { display: flex; gap: 8px; margin-top: 24px; }
+        input[name=body] { flex: 1; padding: 8px; }
+    </style>
+</head>
+<body>
+<h1>Live notes</h1>
+<p>Server-Sent Events over append-only channel logs. No broker, no JavaScript framework.</p>
+<ul id="notes"></ul>
+<form method="POST" action="/notes">
+    <input type="hidden" name="_token" value="{{ token }}">
+    <input name="body" required maxlength="200" placeholder="Write a note">
+    <button type="submit">Publish</button>
+</form>
+<p><a href="/notes-page">A paginated page response</a></p>
+<script>
+var last = {{ last }};
+var list = document.getElementById('notes');
+var source = new EventSource('/broadcast/notes?last=' + last);
+source.addEventListener('note.published', function (message) {
+    var note = JSON.parse(message.data);
+    var item = document.createElement('li');
+    item.textContent = '#' + note.id + ' ' + note.body;
+    list.appendChild(item);
+});
+</script>
+</body>
+</html>
+HTML, [
+        'token' => $request->session()->token(),
+        'last' => (string) $last,
+    ]));
+});
+
+$router->post('/notes', function (Request $request): Response {
+    $validated = $request->validate(['body' => 'required|string|min:2|max:200']);
+    $next = (int) $request->session()->get('note_id', 0) + 1;
+    $request->session()->put('note_id', $next);
+
+    event(new NotePublished($next, (string) $validated['body']));
+
+    return Response::redirect('/live');
+});
+
+$router->get('/broadcast/{channel}', function (Request $request, string $channel): Response {
+    $manager = app(BroadcastManager::class);
+
+    if (! $manager instanceof BroadcastManager) {
+        throw new RuntimeException('The broadcast manager could not be resolved.');
+    }
+
+    $user = Auth::user();
+    $user = is_object($user) ? $user : null;
+
+    if (! $manager->authorize($channel, $user)) {
+        return Response::text('Forbidden', 403);
+    }
+
+    $last = $request->header('Last-Event-ID') ?? $request->query('last', '0') ?? '0';
+    $timeout = $request->query('timeout');
+
+    return Response::text($manager->stream($channel, max(0, (int) $last), $timeout === null ? null : max(0, (int) $timeout)), 200, [
+        'Content-Type' => 'text/event-stream',
+        'Cache-Control' => 'no-cache',
+        'X-Accel-Buffering' => 'no',
+    ]);
+});
+
+$router->get('/notes-page', function (Request $request): Response {
+    $page = max(1, (int) ($request->query('page') ?? '1'));
+    $posts = Post::query()->orderBy('id')->paginate(perPage: 2, page: $page, path: '/notes-page');
+
+    $items = [];
+
+    foreach ($posts->items() as $post) {
+        if ($post instanceof Post) {
+            $items[] = ['id' => (int) $post->getKey(), 'title' => (string) $post->getAttribute('title')];
+        }
+    }
+
+    return Page::make('Posts/Index', [
+        'posts' => $items,
+        'pagination' => $posts->toArray(),
+    ])
+        ->title('Posts as a page')
+        ->fragment('summary', '<p>Showing {{ shown }} of {{ total }} posts, page {{ page }} of {{ last }}.</p>', [
+            'shown' => (string) $posts->count(),
+            'total' => (string) $posts->total(),
+            'page' => (string) $posts->currentPage(),
+            'last' => (string) $posts->lastPage(),
+        ])
+        ->toResponse($request);
+});
 
 $router->fallback(function () use ($template): Response {
     return Response::html($template->render(<<<'HTML'

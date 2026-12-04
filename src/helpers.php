@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Laravel\Brainfuck\Cache\CacheManager;
+use Laravel\Brainfuck\Broadcasting\BroadcastManager;
+use Laravel\Brainfuck\Broadcasting\FileBroadcaster;
 use Laravel\Brainfuck\Config\Repository;
 use Laravel\Brainfuck\Database\DatabaseManager;
+use Laravel\Brainfuck\Events\EventDispatcher;
 use Laravel\Brainfuck\Foundation\Application;
 use Laravel\Brainfuck\Http\Client\Client;
 use Laravel\Brainfuck\Queue\Job;
@@ -138,6 +141,38 @@ if (! function_exists('workflow')) {
         }
 
         return $manager;
+    }
+}
+
+if (! function_exists('event')) {
+    /**
+     * Dispatch an event and return it.
+     */
+    function event(object|string $event, mixed $payload = null): mixed
+    {
+        $dispatcher = app(EventDispatcher::class);
+
+        if (! $dispatcher instanceof EventDispatcher) {
+            throw new RuntimeException('The event dispatcher could not be resolved.');
+        }
+
+        return $dispatcher->dispatch($event, $payload);
+    }
+}
+
+if (! function_exists('broadcast')) {
+    /**
+     * Publish a message to a broadcast channel.
+     */
+    function broadcast(string $channel, string $event, mixed $data = null): void
+    {
+        $manager = app(BroadcastManager::class);
+
+        if (! $manager instanceof BroadcastManager) {
+            throw new RuntimeException('The broadcast manager could not be resolved.');
+        }
+
+        $manager->publish($channel, $event, $data);
     }
 }
 

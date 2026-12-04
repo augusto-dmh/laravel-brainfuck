@@ -19,7 +19,7 @@ handlers and jobs.
 | 2 | Sessions, cookies, CSRF, validation, authentication, authorization | **Done** (`v0.3`, 301 tests) |
 | 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, signed URLs, HTTP client, social login | **Done** (`v0.4`, 411 tests) |
 | 4 | Queues, failed jobs, durable workflows, scheduling | **Done** (`v0.5`, 471 tests) |
-| 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | Planned |
+| 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | **Done** (`v0.6`, 494 tests) |
 | 6 | Testing kit, generators, docs site, demo blog, CI, packaging | Planned |
 
 ## Phase 1 — Foundation and data
@@ -137,6 +137,19 @@ smoke script proves migrations, queue, workflow and scheduler end to end.
 - Inertia-style page responses: component + props JSON, optional server-rendered shell.
 - Pagination with query-string preservation.
 - Fragment rendering for partial updates.
+
+**Delivered.** `v0.6`. `EventDispatcher` with closures, listener classes with
+`handle()` or `__invoke()`, wildcard patterns, subscribers, `until()`, `forget()`
+and `app/events.php` registration. Queued listeners run as `CallQueuedListener`
+jobs. Broadcasting publishes `ShouldBroadcast` events to append-only channel logs
+under `storage/framework/broadcast`, streams them as SSE with `Last-Event-ID`
+resume, and authorizes `private-`/`presence-` channels through parameterized
+patterns. `Page` returns Inertia-style JSON or a rendered shell and supports
+fragments requested with `X-Fragment`; `Paginator` works over both query builders
+and models and keeps the query string in its links. The demo gained `/live` with
+a real form, `/broadcast/{channel}` and `/notes-page`. Gate result:
+`494 tests, 2696 assertions`, PHPStan level 8 clean, and the HTTP and phase 5
+smoke scripts green.
 
 ## Phase 6 — DX, testing, docs, demo
 

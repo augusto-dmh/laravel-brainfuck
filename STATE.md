@@ -1,8 +1,8 @@
 # STATE
 
-**Current phase:** 5 — Events, broadcasting and pages
-**Last gate:** Phase 4 done: 471 tests, 2540 assertions, PHPStan level 8 clean,
-and the HTTP, auth, CLI, serve, HTTP-client and queue smoke scripts green.
+**Current phase:** 6 — Developer experience, testing, docs and the demo
+**Last gate:** Phase 5 done: 494 tests, 2696 assertions, PHPStan level 8 clean,
+HTTP smoke (23 checks) and the phase 5 smoke (16 checks) green.
 
 ## Session constraint (owner, 2026-12-04)
 
@@ -19,18 +19,17 @@ billed. The zero-cost model used so far is `opencode/deepseek-v4.1-flash-free`.
 | 2 | Sessions, cookies, CSRF, validation, hashing, auth, authorization | Done, v0.3, 301 tests |
 | 3 | Cache, storage, uploads, mail, notifications, reset mail, verification, signed URLs, HTTP client, social login | Done, v0.4, 411 tests |
 | 4 | Queues, failed jobs, queued notifications, durable workflows, scheduler | Done, v0.5, 471 tests |
+| 5 | Events, queued listeners, SSE broadcasting, pages, fragments, pagination | Done, v0.6, 494 tests |
 
-## Phase 4 delivered
+## Phase 5 delivered
 
 | Slice | Files | State |
 |---|---|---|
-| Queue core | `src/Queue/*`, `config/queue.php`, jobs migration, `Queue` facade, `queue()`/`dispatch()` | Done |
-| Worker | timeouts, stop signals, memory limit, restart signal, failure hook, reporter | Done |
-| CLI | `queue:work`, `queue:failed`, `queue:retry`, `queue:flush`, `queue:clear`, `queue:restart` | Done |
-| Queued notifications | `ShouldQueue`, `Queueable`, `SendQueuedNotifications`, `notifyNow()` | Done |
-| Workflows | `src/Workflow/*`, `workflow_executions` migration, four CLI commands | Done |
-| Scheduler | `src/Schedule/*`, `src/Support/FileLock.php`, `config/schedule.php`, `app/schedule.php`, four CLI commands | Done |
-| Proof | `scripts/queue-smoke.php`: real migrations, queue, worker, workflow and scheduler, 18 checks | Done |
+| Events | `src/Events/*`, `Event` facade, `event()` helper, `app/events.php` loading | Done |
+| Broadcasting | `src/Broadcasting/*`, `config/broadcasting.php`, `Broadcast` facade, `broadcast()` helper | Done |
+| Pages | `src/Page/Page.php`, `src/Page/Paginator.php`, `paginate()` on both builders | Done |
+| Demo | `/live`, `POST /notes`, `/broadcast/{channel}`, `/notes-page`, `App\Events\NotePublished` | Done |
+| Proof | `scripts/phase5-smoke.php` (16 checks) and new HTTP smoke assertions | Done |
 
 ## Decisions that bind the implementation
 
@@ -38,73 +37,78 @@ billed. The zero-cost model used so far is `opencode/deepseek-v4.1-flash-free`.
   language. Go and Rust runtimes also provide SQL, queues and crypto.
 - Default database is SQLite; MySQL and PostgreSQL are configuration options.
 - Migrations are anonymous classes returning `up()`/`down()`; the runner tracks
-  batches.
-- Models are active-record with casts, timestamps, mass assignment and relations.
+  batches. Models are active-record with casts, timestamps and relations.
 - Sessions are file-backed and rotate their id on login and logout; remember-me
-  tokens are stored as SHA-256 hashes.
-- Validation failures redirect back with flashed errors, or return 422 JSON.
-- Cache drivers are array, file and database; filesystem paths are relative and
-  traversal-safe; mail has array, log and SMTP transports; SMTP supports
-  STARTTLS and AUTH LOGIN.
-- Password reset and email verification tokens are SHA-256 hashes, expire and
-  are consumed once.
+  tokens are SHA-256 hashes. Validation failures redirect back or return 422.
+- Cache drivers are array, file and database; filesystem paths are traversal-safe;
+  mail has array, log and SMTP transports; SMTP supports STARTTLS and AUTH LOGIN.
+- Password reset and email verification tokens are SHA-256 hashes that expire
+  once. Signed URLs are HMAC-SHA256 with optional expiry; failures are 403.
+- The HTTP client uses PHP streams with TLS verification and retries connection
+  failures and 5xx responses. Social login is OAuth 2.0 authorization-code with
+  session state.
 - Notifications resolve channels at runtime; queued notifications push
-  `SendQueuedNotifications` and `notifyNow()` bypasses the queue.
-- Signed URLs use HMAC-SHA256 with optional expiry; failures are 403.
-- The HTTP client uses PHP streams, verifies TLS and retries connection failures
-  and 5xx responses.
-- Social login is OAuth 2.0 authorization-code with session state; GitHub
-  fetches a verified email when the profile hides it.
+  `SendQueuedNotifications`, and `notifyNow()` bypasses the queue.
 
-## Phase 4 design decisions (probes run on 2026-12-04, WSL PHP 8.3.6)
+## Phase 4 design decisions (verified by probes, WSL PHP 8.3.6)
 
-- **Job timeouts.** A SIGALRM handler that throws into the running job
-  interrupted `sleep()` and a busy loop at exactly the timeout. The handler
-  re-arms a second alarm that exits the process if the job swallows the
-  exception (probe: exit 9). Without `pcntl`, an overrun is detected when the
-  job returns and handled as a failed attempt.
-- **Worker stop.** SIGTERM and SIGINT set a stop flag checked between jobs;
-  `sleep()` returns early on a signal. Handlers are restored when `work()`
-  returns.
-- **Job order.** `jobs.id` is a UUIDv7 with 12 sequence bits, so `ORDER BY id` is
-  first in, first out without an auto-increment column on any driver.
-- **Overlap locks.** Advisory `flock()` files under `storage/framework/locks`;
-  exclusive across processes on ext4 and on the project's drvfs storage, and
-  released when the holder exits. `Cache\Repository::add()` is check-then-write
-  and must not be used as a lock.
-- **Workflows.** One `workflow_executions` row per run. Each step job checks
-  `status = running` and `step = position`, checkpoints its output, then
-  dispatches the next position; sleeps become a delayed job plus an
-  `available_at` on the run, which is the source of truth. The completion hook
-  is its own position. `failed()` marks the run failed and calls the failure
-  hook. Duplicate jobs are no-ops.
+- **Job timeouts.** SIGALRM throws into the running job; a second alarm exits the
+  process if the job swallows it. Without `pcntl`, an overrun is detected when
+  the job returns.
+- **Worker stop.** SIGTERM/SIGINT set a flag checked between jobs; handlers are
+  restored when `work()` returns.
+- **Job order.** UUIDv7 ids with 12 sequence bits make `ORDER BY id` first in,
+  first out without an auto-increment column.
+- **Overlap locks.** Advisory `flock()` files under `storage/framework/locks`,
+  released by the OS when the holder exits. `Cache\Repository::add()` is not
+  atomic and must not be used as a lock.
+- **Workflows.** One `workflow_executions` row per run; each step checks
+  `status = running` and `step = position`, checkpoints its output and dispatches
+  the next position. Sleeps are a delayed job plus `available_at`, which is the
+  source of truth. The completion hook is its own position. Duplicate jobs are
+  no-ops.
 - **Scheduler.** Five-field cron with lists, ranges, steps and names; the
   either-match rule applies when day-of-month and weekday are both restricted.
-  Command events run in-process through the console application and their output
-  is captured. `withoutOverlapping()` and `onOneServer()` share one lock.
-- **Test notes.** `queue:work` in the suite needs `--memory=0`, because the
-  PHPUnit process itself exceeds the 128 MB default and the worker then exits
-  with code 12. `schedule:work` accepts `--max-cycles` and `--interval` so the
-  loop is testable without waiting a minute.
-- **Shell on Windows.** Run PHP through WSL. Put loops and `$variables` in a
+  Commands run in-process and their output is captured.
+- **Test notes.** `queue:work` in the suite needs `--memory=0` (the PHPUnit
+  process exceeds the 128 MB default and the worker would exit 12).
+  `schedule:work` accepts `--max-cycles` and `--interval`.
+- **Shell on Windows.** Run PHP through WSL and put loops and `$variables` in a
   script file; inline `wsl -e bash -lc` commands lose them.
 
-## Phase 5 plan
+## Phase 5 design decisions
 
-1. Event dispatcher: listeners, wildcards, subscribers, queued listeners on the
-   existing queue, `Event` facade and `event()` helper.
-2. Broadcasting over Server-Sent Events with channel authorization, backed by
-   append-only channel logs under `storage/framework/broadcast`, so a worker and
-   the web process can talk without a service.
-3. Inertia-style page responses: component plus props JSON, with a rendered
-   Brainfuck shell for full page loads.
-4. Pagination over the query and model builders with preserved query strings.
-5. Fragment rendering for partial page updates.
+- **Events.** Listeners resolve through the container. Wildcards match the event
+  name (the FQCN for object events) and receive the name first. Queued listeners
+  are pushed as `CallQueuedListener` jobs.
+- **Broadcasting.** Append-only JSON lines per channel under
+  `storage/framework/broadcast`; the line number is the message id. The SSE
+  response is bounded and resumable through `Last-Event-ID`, so a single-threaded
+  dev server never holds a worker forever. `private-`/`presence-` channels need
+  a user and a parameterized pattern.
+- **Pages.** JSON for `X-Inertia` or JSON clients; a shell with `data-page` for
+  browsers; `X-Fragment` returns one Brainfuck-rendered fragment. Props can be
+  limited by `only()`/`except()` and by partial-reload headers.
+- **Pagination.** `paginate()` on both builders shares one `Paginator`; links
+  keep the original query string and replace only `page`.
+
+## Phase 6 plan
+
+1. Testing kit: HTTP test client with assertions, database assertions, a base
+   test case that boots a temporary application, and model factories.
+2. Generators: `make:job`, `make:middleware`, `make:policy`, `make:test`,
+   `make:factory`, `make:seeder` alongside the existing migration and model.
+3. `db:show`, a Brainfuck REPL (`bf:repl`) and richer `route:list` output.
+4. Docs: focused pages under `docs/` for installation, routing, views, database,
+   auth, queues, workflows, broadcasting and testing.
+5. Demo blog: comments with policies, an image upload, a queued notification, a
+   scheduled digest and live comments on `/live`.
+6. GitHub Actions for PHP 8.2 and 8.3, `composer check` and the smoke scripts;
+   Packagist-ready metadata.
 
 ## Next actions
 
-1. Build the event dispatcher and its tests.
-2. Add the SSE broadcaster, channel authorization and a live endpoint.
-3. Add page responses, pagination and fragments with tests.
-4. Update README, ROADMAP and STATE; run `composer check` and the smoke scripts;
-   commit Phase 5.
+1. Build the testing kit and factories, then use them in the new tests.
+2. Add the generators and the `db:show`, `bf:repl` commands.
+3. Add the docs pages and the demo features.
+4. Add CI, update the README, ROADMAP and STATE, run the full gate, commit.

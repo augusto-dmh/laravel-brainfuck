@@ -475,6 +475,66 @@ restricted. Events support `when()`, `environments()`, `timezone()`,
 locks under `storage/framework/locks`: the operating system releases them if the
 holder dies, so there is no stale-lock timeout to tune.
 
+## Events, broadcasting and pages
+
+### Events
+
+`EventDispatcher` resolves listeners from the container, so a listener is a plain
+class with `handle()` or `__invoke()`, a closure, or a wildcard pattern.
+
+```php
+use Laravel\Brainfuck\Support\Facades\Event;
+
+Event::listen(PostPublished::class, SendNewsletter::class);
+Event::listen('user.*', fn (string $name, $event, $payload) => /* ... */);
+
+event(new PostPublished($post));       // or Event::dispatch($post)
+Event::until(new BeforePublish($post)); // stops at the first non-null result
+```
+
+- Wildcards match the event name and receive it first.
+- `subscribe()` accepts a subscriber with `subscribe(EventDispatcher $events)`.
+- A listener that implements `Events\ShouldQueue` is pushed as a
+  `CallQueuedListener` and runs in a worker.
+- `app/events.php` returns a callable that receives the dispatcher; it is loaded
+  once per application boot.
+- An event that implements `Broadcasting\ShouldBroadcast` is published to its
+  channels after the synchronous listeners ran.
+
+### Broadcasting over SSE
+
+Messages are appended to one channel log per channel under
+`storage/framework/broadcast`, and `GET /broadcast/{channel}` streams them as
+Server-Sent Events, resuming from `Last-Event-ID`.
+
+- Public channels are open. `private-` and `presence-` channels need a signed-in
+  user and a matching pattern:
+  `Broadcast::channel('private-orders.{order}', fn ($user, $order) => ...)`.
+- The SSE response is bounded by `broadcasting.sse_timeout`; EventSource
+  reconnects with the last id, so messages are neither lost nor replayed.
+- No broker service is involved: the web process and a worker share the files.
+
+### Pages, fragments and pagination
+
+```php
+return Page::make('Posts/Index', ['posts' => $posts])
+    ->title('Posts')
+    ->fragment('summary', '<p>{{ count }} posts on page {{ page }}</p>', [
+        'count' => '2',
+        'page' => '1',
+    ]);
+```
+
+- `X-Inertia: true` or a JSON accept header returns
+  `{component, props, url, version}`.
+- A browser receives a shell that carries the props in `data-page`.
+- `X-Fragment: summary` returns that Brainfuck-rendered fragment alone, which is
+  all a partial update needs.
+- `only()`, `except()` and the `X-Inertia-Partial-Data` /
+  `X-Inertia-Partial-Except` headers limit the props.
+- `QueryBuilder::paginate()` and `ModelQuery::paginate()` return a `Paginator`
+  with the total, last page, from/to and links that preserve the query string.
+
 ## The HTTP kernel
 
 ```php
@@ -575,8 +635,9 @@ caching, routing, middleware, handler injection, error handling, sessions,
 cookies, CSRF, validation, hashing, authentication, gates, cache, storage, mail,
 notifications, password reset, email verification, signed URLs, the HTTP client,
 social login, the queue and its worker, failed jobs, queued notifications,
-workflows, the cron parser and the scheduler, the CLI, and the demo application
-over real HTTP semantics.
+workflows, the cron parser, the scheduler, events, queued listeners,
+broadcasting, channel authorization, pages, fragments, pagination, the CLI, and
+the demo application over real HTTP semantics.
 
 End-to-end verification against a real server and the real CLI:
 
@@ -587,6 +648,7 @@ bash scripts/serve-smoke.sh
 bash scripts/auth-smoke.sh
 bash scripts/http-client-smoke.sh
 bash scripts/queue-smoke.sh
+bash scripts/phase5-smoke.sh
 ```
 
 ## Architecture

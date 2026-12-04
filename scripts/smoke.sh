@@ -85,4 +85,25 @@ grep -qi '^content-type: text/html; charset=UTF-8' "$HEADERS" \
     && echo "ok: landing content type" \
     || { echo "FAIL: landing content type" >&2; cat "$HEADERS" >&2; exit 1; }
 
+assert_body "live page subscribes to SSE" "EventSource('/broadcast/notes" "${BASE}/live"
+assert_body "SSE endpoint stays warm" "keep-alive" "${BASE}/broadcast/notes?last=999999&timeout=0"
+assert_body "page response renders the shell" "data-page=" "${BASE}/notes-page"
+assert_body "page response renders a fragment" "Showing 2 of 2 posts" "${BASE}/notes-page"
+
+fragment="$(curl -fsS -H 'X-Fragment: summary' "${BASE}/notes-page")"
+[[ "$fragment" == '<p>Showing 2 of 2 posts, page 1 of 1.</p>' ]] \
+    && echo "ok: fragment request returns the fragment alone" \
+    || { echo "FAIL: fragment request returned '${fragment}'" >&2; exit 1; }
+
+inertia="$(curl -fsS -H 'X-Inertia: true' "${BASE}/notes-page")"
+[[ "$inertia" == *'"component":"Posts/Index"'* ]] \
+    && echo "ok: Inertia request returns the page JSON" \
+    || { echo "FAIL: Inertia request returned '${inertia}'" >&2; exit 1; }
+
+status="$(curl -s -o "$BODY" -w '%{http_code}' -H 'X-Fragment: nope' "${BASE}/notes-page")"
+[[ "$status" == "404" ]] && echo "ok: unknown fragment is a 404" || { echo "FAIL: unknown fragment returned ${status}" >&2; exit 1; }
+
+status="$(curl -s -o "$BODY" -w '%{http_code}' "${BASE}/broadcast/private-notes?timeout=0")"
+[[ "$status" == "403" ]] && echo "ok: private channel rejects guests" || { echo "FAIL: private channel returned ${status}" >&2; exit 1; }
+
 echo "Smoke test passed against ${BASE}."

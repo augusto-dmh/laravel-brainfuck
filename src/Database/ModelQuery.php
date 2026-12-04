@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Laravel\Brainfuck\Database;
 
+use Laravel\Brainfuck\Page\Paginator;
+
 /**
  * A fluent query scoped to one model class.
  *
@@ -157,6 +159,25 @@ final class ModelQuery
     public function delete(): int
     {
         return $this->query->delete();
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    public function paginate(int $perPage = 15, ?int $page = null, string $path = '', array $query = []): Paginator
+    {
+        $page = max(1, $page ?? 1);
+        $total = $this->query->count();
+        $rows = (clone $this->query)->limit($perPage)->offset(($page - 1) * $perPage)->get();
+
+        $class = $this->model::class;
+        $items = [];
+
+        foreach ($rows as $row) {
+            $items[] = $class::hydrate($row);
+        }
+
+        return new Paginator($items, $total, $perPage, $page, $path, $query);
     }
 
     public function toSql(): string

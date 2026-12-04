@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Laravel\Brainfuck\Database;
 
 use InvalidArgumentException;
+use Laravel\Brainfuck\Page\Paginator;
 
 final class QueryBuilder
 {
@@ -229,6 +230,18 @@ final class QueryBuilder
         );
 
         return $this->connection->statement($sql, $bindings);
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    public function paginate(int $perPage = 15, ?int $page = null, string $path = '', array $query = []): Paginator
+    {
+        $page = max(1, $page ?? 1);
+        $total = $this->count();
+        $items = (clone $this)->limit($perPage)->offset(($page - 1) * $perPage)->get();
+
+        return new Paginator($items, $total, $perPage, $page, $path, $query);
     }
 
     public function toSql(): string

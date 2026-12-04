@@ -10,10 +10,13 @@ use Laravel\Brainfuck\Auth\AuthManager;
 use Laravel\Brainfuck\Auth\Passwords\PasswordBrokerManager;
 use Laravel\Brainfuck\Auth\Social\SocialManager;
 use Laravel\Brainfuck\Auth\Verification\EmailVerificationManager;
+use Laravel\Brainfuck\Broadcasting\BroadcastManager;
+use Laravel\Brainfuck\Broadcasting\FileBroadcaster;
 use Laravel\Brainfuck\Cache\CacheManager;
 use Laravel\Brainfuck\Database\Connection;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Database\Schema\Builder as SchemaBuilder;
+use Laravel\Brainfuck\Events\EventDispatcher;
 use Laravel\Brainfuck\Filesystem\FilesystemManager;
 use Laravel\Brainfuck\Hashing\Hasher;
 use Laravel\Brainfuck\Http\Client\Client as HttpClient;
@@ -232,8 +235,56 @@ final class Application
         });
         $this->container->singleton(QueueManager::class, fn (): QueueManager => new QueueManager($this));
         $this->container->singleton(WorkflowManager::class, fn (): WorkflowManager => new WorkflowManager($this));
+        $this->container->singleton(BroadcastManager::class, function (): BroadcastManager {
+            $config = $this->config->get('broadcasting', []);
+            $config = is_array($config) ? $config : [];
+
+            $path = $config['path'] ?? null;
+            $path = is_string($path) && $path !== '' ? $path : $this->basePath('storage/framework/broadcast');
+
+            $timeout = $config['sse_timeout'] ?? 15;
+            $poll = $config['poll_ms'] ?? 100;
+
+            return new BroadcastManager(
+                new FileBroadcaster($path),
+                is_int($timeout) && $timeout >= 0 ? $timeout : 15,
+                is_int($poll) && $poll > 0 ? $poll : 100,
+            );
+        });
+        $this->container->singleton(EventDispatcher::class, function (): EventDispatcher {
+            $broadcaster = $this->make(BroadcastManager::class);
+
+            return new EventDispatcher($this, $broadcaster instanceof BroadcastManager ? $broadcaster : null);
+        });
 
         Facade::setApplication($this);
+
+        $this->loadEventListeners();
+    }
+
+    private function loadEventListeners(): void
+    {
+        $path = $this->basePath('app/events.php');
+
+        if (! is_file($path)) {
+            return;
+        }
+
+        $register = (static function (string $eventsPath): mixed {
+            return require $eventsPath;
+        })($path);
+
+        if (! is_callable($register)) {
+            throw new RuntimeException('app/events.php must return a callable that receives the event dispatcher.');
+        }
+
+        $dispatcher = $this->make(EventDispatcher::class);
+
+        if (! $dispatcher instanceof EventDispatcher) {
+            throw new RuntimeException('The event dispatcher could not be resolved.');
+        }
+
+        $register($dispatcher);
     }
 
     public function sessionManager(): SessionManager
