@@ -30,4 +30,9 @@ $schedule->command('queue:work --once --queue=default')
     ->withoutOverlapping()
     ->description('Drain one queued job');
 
+$schedule->command('blog:digest')
+    ->daily()
+    ->withoutOverlapping()
+    ->description('Mail a digest of the last week of posts');
+
 return $schedule;

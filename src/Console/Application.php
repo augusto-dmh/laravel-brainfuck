@@ -106,7 +106,7 @@ final class Application
                 'hello' => $this->hello($out),
                 'version' => $this->version($out),
                 'help' => $this->help($out),
-                default => $this->unknown($command, $err),
+                default => $this->customCommand($command, $args, $out, $err),
             };
         } catch (Throwable $e) {
             fwrite($err, 'Error: '.$e->getMessage().PHP_EOL);
@@ -1730,7 +1730,71 @@ Options:
 Every other byte is a comment. You are welcome.
 HELP, self::VERSION).PHP_EOL);
 
+        $applicationCommands = array_keys($this->applicationCommands());
+
+        if ($applicationCommands !== []) {
+            fwrite($out, PHP_EOL.'Application commands:'.PHP_EOL);
+
+            foreach ($applicationCommands as $name) {
+                fwrite($out, '  '.$name.PHP_EOL);
+            }
+        }
+
         return 0;
+    }
+
+    /**
+     * Dispatch a command registered by the application in app/commands.php.
+     *
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function customCommand(string $command, array $args, $out, $err): int
+    {
+        $handler = $this->applicationCommands()[$command] ?? null;
+
+        if ($handler === null) {
+            return $this->unknown($command, $err);
+        }
+
+        $code = $handler($args, $out, $err);
+
+        return is_int($code) ? $code : 0;
+    }
+
+    /**
+     * Commands the application adds: app/commands.php returns name => callable.
+     *
+     * @return array<string, callable>
+     */
+    private function applicationCommands(): array
+    {
+        $path = $this->root.'/app/commands.php';
+
+        if (! is_file($path)) {
+            return [];
+        }
+
+        $commands = (static function (string $commandsPath): mixed {
+            return require $commandsPath;
+        })($path);
+
+        if (! is_array($commands)) {
+            throw new RuntimeException('app/commands.php must return an array of commands.');
+        }
+
+        $registered = [];
+
+        foreach ($commands as $name => $handler) {
+            if (! is_string($name) || $name === '' || ! is_callable($handler)) {
+                throw new RuntimeException('app/commands.php must map command names to callables.');
+            }
+
+            $registered[$name] = $handler;
+        }
+
+        return $registered;
     }
 
     /** @param  resource  $err */

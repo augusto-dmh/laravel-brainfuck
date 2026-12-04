@@ -12,6 +12,12 @@ return [
         'name' => Env::get('MAIL_FROM_NAME', 'Laravel Brainfuck'),
     ],
 
+    'digest' => [
+        'address' => Env::get('MAIL_DIGEST_ADDRESS', 'demo@example.com'),
+        'days' => (int) Env::get('MAIL_DIGEST_DAYS', '7'),
+        'limit' => (int) Env::get('MAIL_DIGEST_LIMIT', '5'),
+    ],
+
     'mailers' => [
         'smtp' => [
             'transport' => 'smtp',
