@@ -22,8 +22,8 @@ Laravel Brainfuck brings it to the only language with no dependencies, no type
 system and no quarterly roadmap.
 
 This repository is both the framework (`src/`) and a complete demo application
-(`app/`, `config/`, `database/`, `public/`). The landing page is itself a compiled
-Brainfuck template. Version **1.0.0** ships the whole stack.
+(`app/`, `config/`, `database/`, `public/`). The demo's landing page is itself a
+compiled Brainfuck template. Version **1.0.0** ships the whole stack.
 
 The documentation site is live at
 <https://augusto-dmh.github.io/laravel-brainfuck/>.

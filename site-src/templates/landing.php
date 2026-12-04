@@ -155,11 +155,12 @@ function landing_body(): string
     <section class="section" id="how">
         <div class="section-head">
             <p class="eyebrow">03 — How it works</p>
-            <h2>The page you are reading<br><span class="muted-ink">is a Brainfuck program.</span></h2>
+            <h2>The demo landing page<br><span class="muted-ink">is a Brainfuck program.</span></h2>
             <p class="section-lede">
-                This landing page, the blog, the auth screens and every error page are compiled
-                from templates into Brainfuck, then executed on a 30,000-cell tape. There is no
-                PHP template shortcut.
+                In the demo application, the landing page, the blog, the auth screens and every
+                error page are compiled from templates into Brainfuck, then executed on a
+                30,000-cell tape. There is no PHP template shortcut. This published
+                documentation site is static HTML; the tape runs when you run the demo.
             </p>
         </div>
         <div class="pipe">
