@@ -20,7 +20,7 @@ handlers and jobs.
 | 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, signed URLs, HTTP client, social login | **Done** (`v0.4`, 411 tests) |
 | 4 | Queues, failed jobs, durable workflows, scheduling | **Done** (`v0.5`, 471 tests) |
 | 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | **Done** (`v0.6`, 494 tests) |
-| 6 | Testing kit, generators, docs site, demo blog, CI, packaging | Planned |
+| 6 | Testing kit, generators, docs site, demo blog, CI, packaging | **In progress** (testing kit, factories, generators, `db:show`, `bf:repl` and CI done; 498 tests) |
 
 ## Phase 1 — Foundation and data
 

@@ -79,6 +79,15 @@ final class Application
                 'db:seed' => $this->dbSeed($args, $out, $err),
                 'make:migration' => $this->makeMigration($args, $out, $err),
                 'make:model' => $this->makeModel($args, $out, $err),
+                'make:controller' => $this->makeController($args, $out, $err),
+                'make:middleware' => $this->makeMiddleware($args, $out, $err),
+                'make:job' => $this->makeJob($args, $out, $err),
+                'make:policy' => $this->makePolicy($args, $out, $err),
+                'make:test' => $this->makeTest($args, $out, $err),
+                'make:factory' => $this->makeFactory($args, $out, $err),
+                'make:seeder' => $this->makeSeeder($args, $out, $err),
+                'db:show' => $this->dbShow($args, $out, $err),
+                'bf:repl' => $this->repl($args, $out, $err),
                 'about' => $this->about($args, $out, $err),
                 'queue:work' => $this->queueWork($args, $out, $err),
                 'queue:failed' => $this->queueFailed($args, $out, $err),
@@ -581,6 +590,368 @@ PHP;
         ];
 
         $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeController(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:controller PostController'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, 'Controller');
+
+        return $this->createStub('app/Http/Controllers/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace App\\Http\\Controllers;
+
+use Laravel\\Brainfuck\\Http\\Request;
+use Laravel\\Brainfuck\\Http\\Response;
+
+final class {$class}
+{
+    public function index(Request \$request): Response
+    {
+        return Response::text('{$class} is alive.');
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeMiddleware(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:middleware EnsureToken'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, '');
+
+        return $this->createStub('app/Http/Middleware/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace App\\Http\\Middleware;
+
+use Closure;
+use Laravel\\Brainfuck\\Http\\Request;
+use Laravel\\Brainfuck\\Http\\Response;
+
+final class {$class}
+{
+    public function handle(Request \$request, Closure \$next): Response
+    {
+        return \$next(\$request);
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeJob(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:job SendDigest'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, '');
+
+        return $this->createStub('app/Jobs/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace App\\Jobs;
+
+use Laravel\\Brainfuck\\Queue\\Job;
+
+final class {$class} implements Job
+{
+    public function __construct()
+    {
+    }
+
+    public function handle(): void
+    {
+        // Do the work.
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makePolicy(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:policy PostPolicy'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, 'Policy');
+
+        return $this->createStub('app/Policies/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace App\\Policies;
+
+final class {$class}
+{
+    public function view(object \$user, object \$model): bool
+    {
+        return true;
+    }
+
+    public function update(object \$user, object \$model): bool
+    {
+        return false;
+    }
+
+    public function delete(object \$user, object \$model): bool
+    {
+        return false;
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeTest(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:test PostTest'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, 'Test');
+
+        return $this->createStub('tests/Feature/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace Laravel\\Brainfuck\\Tests\\Feature;
+
+use Laravel\\Brainfuck\\Http\\Response;
+use Laravel\\Brainfuck\\Http\\Router;
+use Laravel\\Brainfuck\\Testing\\TestCase;
+
+final class {$class} extends TestCase
+{
+    protected function routes(Router \$router): void
+    {
+        \$router->get('/', static fn (): Response => Response::text('ok'));
+    }
+
+    public function testItWorks(): void
+    {
+        \$this->get('/')->assertOk()->assertSee('ok');
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeFactory(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:factory PostFactory'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, 'Factory');
+        $model = substr($class, 0, -strlen('Factory'));
+
+        return $this->createStub('database/factories/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace Database\\Factories;
+
+use App\\Models\\{$model};
+use Laravel\\Brainfuck\\Database\\Factory;
+
+final class {$class} extends Factory
+{
+    protected string \$model = {$model}::class;
+
+    public function definition(): array
+    {
+        return [];
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeSeeder(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:seeder UserSeeder'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = $this->stubName($name, 'Seeder');
+
+        return $this->createStub('database/seeders/'.$class.'.php', <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace Database\\Seeders;
+
+use Laravel\\Brainfuck\\Database\\Seeder;
+
+final class {$class} extends Seeder
+{
+    public function run(): void
+    {
+    }
+}
+PHP, $out);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function dbShow(array $args, $out, $err): int
+    {
+        $connection = $this->database()->connection();
+        $tables = $connection->tables();
+
+        if ($tables === []) {
+            fwrite($out, 'No tables. Run migrate first.'.PHP_EOL);
+
+            return 0;
+        }
+
+        $rows = [['Table', 'Rows']];
+
+        foreach ($tables as $table) {
+            $rows[] = [$table, (string) $connection->table($table)->count()];
+        }
+
+        fwrite($out, 'Connection: '.$connection->driver().PHP_EOL);
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function repl(array $args, $out, $err): int
+    {
+        $input = defined('STDIN') ? STDIN : fopen('php://stdin', 'r');
+
+        if ($input === false) {
+            throw new RuntimeException('Unable to read standard input.');
+        }
+
+        return (new Repl())->run($input, $out);
+    }
+
+    private function stubName(string $name, string $suffix): string
+    {
+        $class = Str::studly(Str::classBasename(str_replace('/', '\\', $name)));
+
+        if ($suffix !== '' && ! str_ends_with($class, $suffix)) {
+            $class .= $suffix;
+        }
+
+        return $class;
+    }
+
+    /** @param  resource  $out */
+    private function createStub(string $relativePath, string $contents, $out): int
+    {
+        $path = $this->root.'/'.$relativePath;
+
+        if (is_file($path)) {
+            fwrite($out, 'Already exists: '.$path.PHP_EOL);
+
+            return 1;
+        }
+
+        $directory = dirname($path);
+
+        if (! is_dir($directory) && ! mkdir($directory, 0777, true) && ! is_dir($directory)) {
+            throw new RuntimeException("Unable to create the directory [{$directory}].");
+        }
+
+        file_put_contents($path, rtrim($contents).PHP_EOL);
+        fwrite($out, 'Created: '.$path.PHP_EOL);
 
         return 0;
     }
@@ -1301,6 +1672,15 @@ Commands:
   db:seed             Run database seeders
   make:migration      Create a migration file
   make:model          Create a model
+  make:controller     Create a controller
+  make:middleware     Create a middleware
+  make:job            Create a job
+  make:policy         Create a policy
+  make:test           Create a feature test
+  make:factory        Create a model factory
+  make:seeder         Create a seeder
+  db:show             List tables and row counts
+  bf:repl             A Brainfuck REPL
   queue:work          Process queued jobs
   queue:failed        List failed jobs
   queue:retry         Re-push failed jobs

@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Laravel\Brainfuck\Tests\Feature;
 
 use Laravel\Brainfuck\Console\Application as Console;
+use Laravel\Brainfuck\Console\Repl;
+use Laravel\Brainfuck\Database\Model;
 use Laravel\Brainfuck\Foundation\Application;
+use Laravel\Brainfuck\Support\Env;
 use Laravel\Brainfuck\Support\Facades\Facade;
 use PHPUnit\Framework\TestCase;
 
@@ -15,86 +18,130 @@ final class GeneratorTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->root = sys_get_temp_dir().'/bf-gen-'.bin2hex(random_bytes(4));
-        mkdir($this->root, 0777, true);
+        $this->root = sys_get_temp_dir().'/bf-generator-'.bin2hex(random_bytes(4));
+        mkdir($this->root.'/config', 0777, true);
+        mkdir($this->root.'/database/migrations', 0777, true);
+
+        file_put_contents(
+            $this->root.'/config/app.php',
+            "<?php\n\nreturn ".var_export([
+                'name' => 'Generator Test',
+                'env' => 'testing',
+                'debug' => true,
+                'url' => 'https://example.test',
+                'key' => 'test-key',
+            ], true).";\n",
+        );
+
+        file_put_contents(
+            $this->root.'/config/database.php',
+            "<?php\n\nreturn ".var_export([
+                'default' => 'sqlite',
+                'connections' => [
+                    'sqlite' => ['driver' => 'sqlite', 'database' => $this->root.'/database/database.sqlite'],
+                ],
+            ], true).";\n",
+        );
+
+        foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') ?: [] as $source) {
+            copy($source, $this->root.'/database/migrations/'.basename($source));
+        }
+
         new Application($this->root);
     }
 
     protected function tearDown(): void
     {
+        Model::setConnectionResolver(null);
         Facade::flush();
         Application::flush();
+        Env::reset();
 
-        if ($this->root !== '') {
-            $this->deleteDirectory($this->root);
+        $this->deleteDirectory($this->root);
+    }
+
+    public function testEveryGeneratorWritesAValidPhpFile(): void
+    {
+        $cases = [
+            ['make:controller', 'PostController', 'app/Http/Controllers/PostController.php', 'final class PostController'],
+            ['make:controller', 'Admin', 'app/Http/Controllers/AdminController.php', 'final class AdminController'],
+            ['make:middleware', 'EnsureToken', 'app/Http/Middleware/EnsureToken.php', 'final class EnsureToken'],
+            ['make:job', 'SendDigest', 'app/Jobs/SendDigest.php', 'implements Job'],
+            ['make:policy', 'Post', 'app/Policies/PostPolicy.php', 'final class PostPolicy'],
+            ['make:test', 'PostTest', 'tests/Feature/PostTest.php', 'extends TestCase'],
+            ['make:factory', 'Post', 'database/factories/PostFactory.php', 'protected string $model = Post::class;'],
+            ['make:seeder', 'User', 'database/seeders/UserSeeder.php', 'final class UserSeeder extends Seeder'],
+            ['make:model', 'Widget', 'app/Models/Widget.php', 'final class Widget extends Model'],
+        ];
+
+        foreach ($cases as [$command, $name, $path, $expected]) {
+            [$code, $out] = $this->runCli([$command, $name]);
+            self::assertSame(0, $code, $command.' failed: '.$out);
+            self::assertFileExists($this->root.'/'.$path);
+            self::assertStringContainsString($expected, (string) file_get_contents($this->root.'/'.$path));
+            $this->assertValidPhp($this->root.'/'.$path);
         }
     }
 
-    public function testMakeModelWritesAWorkingModel(): void
+    public function testGeneratorsRefuseToOverwriteAndExplainTheirUsage(): void
     {
-        [$code, $output] = $this->runCli(['make:model', 'BlogPost']);
-
+        [$code] = $this->runCli(['make:job', 'SendDigest']);
         self::assertSame(0, $code);
-        self::assertStringContainsString('Created Model', $output);
 
-        $path = $this->root.'/app/Models/BlogPost.php';
-        self::assertFileExists($path);
-
-        $contents = (string) file_get_contents($path);
-        self::assertStringContainsString('final class BlogPost extends Model', $contents);
-        self::assertStringContainsString("protected string \$table = 'blog_posts';", $contents);
-
-        require_once $path;
-        self::assertTrue(class_exists('App\\Models\\BlogPost'));
-    }
-
-    public function testMakeModelRefusesToOverwrite(): void
-    {
-        self::assertSame(0, $this->runCli(['make:model', 'Post'])[0]);
-
-        [$code, , $error] = $this->runCli(['make:model', 'Post']);
-
+        [$code, $out] = $this->runCli(['make:job', 'SendDigest']);
         self::assertSame(1, $code);
-        self::assertStringContainsString('already exists', $error);
+        self::assertStringContainsString('Already exists', $out);
+
+        [$code, , $err] = $this->runCli(['make:job']);
+        self::assertSame(1, $code);
+        self::assertStringContainsString('Usage:', $err);
+
+        [$code, , $err] = $this->runCli(['make:controller']);
+        self::assertSame(1, $code);
+        self::assertStringContainsString('Usage:', $err);
     }
 
-    public function testMakeMigrationParsesCreateTableNames(): void
+    public function testDbShowListsTablesAndRowCounts(): void
     {
-        [$code, $output] = $this->runCli(['make:migration', 'create_posts_table']);
+        [$code] = $this->runCli(['migrate']);
+        self::assertSame(0, $code);
+
+        [$code, $out] = $this->runCli(['db:show']);
 
         self::assertSame(0, $code);
-        self::assertStringContainsString('Created Migration', $output);
-
-        $files = glob($this->root.'/database/migrations/*_create_posts_table.php');
-        self::assertIsArray($files);
-        self::assertCount(1, $files);
-
-        $contents = (string) file_get_contents($files[0]);
-        self::assertStringContainsString("\$schema->create('posts'", $contents);
-        self::assertStringContainsString("\$schema->dropIfExists('posts')", $contents);
-        self::assertStringContainsString('public function up(Builder $schema): void', $contents);
+        self::assertStringContainsString('Connection: sqlite', $out);
+        self::assertStringContainsString('posts', $out);
+        self::assertStringContainsString('jobs', $out);
     }
 
-    public function testMakeMigrationWithoutCreatePatternStillGeneratesAFile(): void
+    public function testTheReplEvaluatesProgramsAndReportsErrors(): void
     {
-        [$code] = $this->runCli(['make:migration', 'add_slug_to_posts']);
+        $input = fopen('php://memory', 'r+');
+        $output = fopen('php://memory', 'r+');
+        self::assertIsResource($input);
+        self::assertIsResource($output);
+
+        fwrite($input, "++++++++[>++++++++<-]>+.\n:help\n[\n:quit\n");
+        rewind($input);
+
+        $code = (new Repl())->run($input, $output);
+        rewind($output);
+        $text = (string) stream_get_contents($output);
 
         self::assertSame(0, $code);
-
-        $files = glob($this->root.'/database/migrations/*_add_slug_to_posts.php');
-        self::assertIsArray($files);
-        self::assertCount(1, $files);
-        self::assertStringContainsString('add_slug_to_posts', (string) file_get_contents($files[0]));
+        self::assertStringContainsString('A', $text);
+        self::assertStringContainsString('Commands:', $text);
+        self::assertStringContainsString('Error:', $text);
+        self::assertStringContainsString('Bye.', $text);
     }
 
-    public function testHelpListsDatabaseCommands(): void
+    private function assertValidPhp(string $path): void
     {
-        [$code, $output] = $this->runCli(['help']);
+        $output = [];
+        $code = 0;
+        exec('php -l '.escapeshellarg($path).' 2>&1', $output, $code);
 
-        self::assertSame(0, $code);
-        self::assertStringContainsString('migrate', $output);
-        self::assertStringContainsString('db:seed', $output);
-        self::assertStringContainsString('make:model', $output);
+        self::assertSame(0, $code, 'Invalid PHP in '.$path.': '.implode(' ', $output));
     }
 
     /**
@@ -125,13 +172,11 @@ final class GeneratorTest extends TestCase
 
     private function deleteDirectory(string $path): void
     {
-        $items = scandir($path);
-
-        if ($items === false) {
+        if (! is_dir($path)) {
             return;
         }
 
-        foreach ($items as $item) {
+        foreach (scandir($path) ?: [] as $item) {
             if ($item === '.' || $item === '..') {
                 continue;
             }

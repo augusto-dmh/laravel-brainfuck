@@ -602,6 +602,15 @@ php artisan migrate:fresh [--seed]
 php artisan db:seed [--class=...]
 php artisan make:migration <name>
 php artisan make:model <name>
+php artisan make:controller <name>
+php artisan make:middleware <name>
+php artisan make:job <name>
+php artisan make:policy <name>
+php artisan make:test <name>
+php artisan make:factory <name>
+php artisan make:seeder <name>
+php artisan db:show
+php artisan bf:repl
 php artisan queue:work [--queue=...] [--once] [--stop-when-empty] [--tries=...]
 php artisan queue:failed
 php artisan queue:retry <id|--all>
@@ -621,6 +630,46 @@ php artisan bf:hello
 ```
 
 `bin/brainfuck` works without the artisan shim.
+
+## Testing kit and generators
+
+`Laravel\Brainfuck\Testing\TestCase` boots a throwaway application with SQLite,
+the array cache and the sync queue, so a feature test never touches your data.
+
+```php
+use Laravel\Brainfuck\Http\Response;
+use Laravel\Brainfuck\Http\Router;
+use Laravel\Brainfuck\Testing\TestCase;
+
+final class PostTest extends TestCase
+{
+    protected function routes(Router $router): void
+    {
+        $router->get('/posts/{id}', static fn (string $id): Response => Response::json(['id' => $id]));
+        $router->post('/posts', static fn (): Response => Response::redirect('/posts'));
+    }
+
+    public function testItWorks(): void
+    {
+        $this->get('/posts/7')->assertOk()->assertJsonPath('id', '7');
+        $this->post('/posts', ['title' => 'Hi'])->assertRedirect('/posts');
+        $this->assertDatabaseHas('posts', ['title' => 'Hi']);
+    }
+}
+```
+
+- `defineConfig()` overrides config files before the app boots; `migrate()` runs
+  the real migrations.
+- `get()`, `post()`, `postJson()`, `put()`, `patch()` and `delete()` dispatch
+  through the kernel.
+- `TestResponse` asserts status, body, headers, redirects and JSON paths.
+- `Database\Factory` builds models:
+  `PostFactory::new()->state(['title' => 'Pinned'])->count(3)->createMany()`.
+- Generators: `make:controller`, `make:middleware`, `make:job`, `make:policy`,
+  `make:test`, `make:factory`, `make:seeder`, plus `make:migration` and
+  `make:model`. They refuse to overwrite an existing file.
+- `db:show` lists tables with row counts; `bf:repl` is a line-based Brainfuck
+  REPL with `:help`, `:quit` and error reporting.
 
 ## Testing
 
