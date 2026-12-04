@@ -8,6 +8,8 @@ use Closure;
 use InvalidArgumentException;
 use Laravel\Brainfuck\Bf;
 use Laravel\Brainfuck\Program;
+use Laravel\Brainfuck\Auth\Access\AuthorizationException;
+use Laravel\Brainfuck\Validation\ValidationException;
 use ReflectionFunction;
 use ReflectionIntersectionType;
 use ReflectionMethod;
@@ -112,6 +114,8 @@ final class Router
         $requestMethod = strtoupper($request->method());
         $path = Route::normalizeUri($request->path());
 
+        $request->setAttribute('router.matched', $this->matchesRoute($requestMethod, $path));
+
         $core = function (Request $request) use ($requestMethod, $path): Response {
             $candidates = [];
             $allowedMethods = [];
@@ -184,7 +188,13 @@ final class Router
             return Response::notFound();
         };
 
-        return $this->runPipeline($this->globalMiddleware, $request, $core);
+        try {
+            return $this->runPipeline($this->globalMiddleware, $request, $core);
+        } catch (ValidationException $exception) {
+            return $exception->render($request);
+        } catch (AuthorizationException $exception) {
+            return $exception->render($request);
+        }
     }
 
     /**
@@ -193,6 +203,27 @@ final class Router
     public function routes(): array
     {
         return $this->routes;
+    }
+
+    private function matchesRoute(string $method, string $path): bool
+    {
+        foreach ($this->routes as $route) {
+            if ($route->matchPath($path) === null) {
+                continue;
+            }
+
+            $routeMethod = $route->method();
+
+            if ($routeMethod === '*' || $routeMethod === $method) {
+                return true;
+            }
+
+            if ($method === 'HEAD' && $routeMethod === 'GET') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function addRoute(string $method, string $uri, mixed $handler): Route

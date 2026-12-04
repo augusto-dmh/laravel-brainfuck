@@ -26,6 +26,11 @@ final class Kernel
 
         if ($request->isMethod('HEAD')) {
             $head = new Response('', $response->status(), $response->headers());
+
+            foreach ($response->cookies() as $cookie) {
+                $head = $head->withCookie($cookie);
+            }
+
             $status = $response->status();
 
             // RFC 9110 forbids Content-Length on 1xx, 204 and 304 responses.

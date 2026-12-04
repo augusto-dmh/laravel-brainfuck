@@ -16,8 +16,8 @@ handlers and jobs.
 |---|---|---|
 | 0 | HTTP framework, parser, interpreter, compiler, Blade, CLI, demo | **Done** (`v0.1`, 170 tests) |
 | 1 | Container, config, env, facades, database, query builder, schema, migrations, models, relations, seeders | **Done** (`v0.2`, 240 tests) |
-| 2 | Sessions, cookies, CSRF, validation, authentication, authorization, password reset, email verification, social login | In progress |
-| 3 | Cache, filesystem/storage, uploads, mail, notifications | Planned |
+| 2 | Sessions, cookies, CSRF, validation, authentication, authorization | **Done** (`v0.3`, 301 tests) |
+| 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, social login | Planned |
 | 4 | Queues, failed jobs, durable workflows, scheduling | Planned |
 | 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | Planned |
 | 6 | Testing kit, generators, docs site, demo blog, CI, packaging | Planned |
@@ -61,18 +61,45 @@ handlers and jobs.
 ## Phase 2 — Auth and security
 
 - Session store (file driver), cookie jar, CSRF tokens and middleware.
-- `Validator` with rules: required, string, email, min, max, confirmed, unique, exists, in, regex, numeric, boolean, date.
+- `Validator` with rules: required, string, email, min, max, confirmed, unique, exists, in, regex, numeric, boolean, date, and the rest of the shipped rule set.
 - `Auth` manager, session guard, user provider, `Authenticatable` contract.
-- Register, login, logout, remember-me, password reset tokens, email verification.
-- Gates and policies, `can` middleware, `@can`-style helpers.
-- Social login drivers behind a contract (Google, GitHub, Microsoft) with a fake driver for tests.
+- Register, login, logout and remember-me.
+- Gates and policies, authorization exceptions rendered as 403 or JSON.
 - Brainfuck-rendered auth pages and a protected dashboard.
+- CSRF-protected login, registration, logout and dashboard flows, verified end to end over HTTP.
+
+**Deferred:** password reset email and email verification need the mail
+transports built in Phase 3; social login needs the HTTP client and OAuth
+drivers, and moves with it. The token and guard foundations below already
+support both.
+
+**Delivered**
+
+- File-backed sessions with flash data, old input, errors, CSRF tokens, expiry,
+  garbage collection and id rotation.
+- Cookie value objects and a cookie jar that preserves multiple `Set-Cookie`
+  headers.
+- `Validation\Validator` with 30 rules, custom messages, `unique`/`exists`
+  through the query builder, and `ValidationException` rendered as a redirect
+  with flashed errors or a 422 JSON body.
+- `Hashing\Hasher` for bcrypt and argon2id, wired through `config/hashing.php`.
+- `EloquentUserProvider` and `SessionGuard` with credential rehashing and
+  hashed remember-me tokens.
+- `Gate` with closure abilities, policies, `before`, `any`/`none` and
+  `AuthorizationException`; `Authenticate` and `RedirectIfAuthenticated`
+  middleware.
+- `User` model, users migration, `UserSeeder`, login/register/dashboard/logout
+  routes and Brainfuck-rendered pages.
+- Gate result: `301 tests, 1398 assertions`, PHPStan level 8 clean, HTTP, CLI,
+  serve and auth smoke green.
 
 ## Phase 3 — Cache, storage, mail
 
 - Cache repository: array, file, database drivers; remember/forever/increment.
 - Filesystem: local driver, uploads, MIME checks, public disk, signed URLs.
 - Mail: log, file and SMTP transports; Mailable objects; Brainfuck-rendered mail views.
+- Password reset tokens and email verification built on the mail transports.
+- Social login drivers behind a contract (Google, GitHub, Microsoft) with a fake driver for tests.
 - Notifications: mail and database channels, queued notifications.
 
 ## Phase 4 — Queues, workflows, scheduling

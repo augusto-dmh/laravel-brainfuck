@@ -10,3 +10,5 @@ composer.lock
 /database/*.sqlite
 /database/*.sqlite-journal
 /storage/logs/*.log
+/storage/framework/sessions/*
+!/storage/framework/sessions/.gitkeep

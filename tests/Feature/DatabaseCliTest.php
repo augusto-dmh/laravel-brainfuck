@@ -34,8 +34,9 @@ final class DatabaseCliTest extends TestCase
             ], true).";\n",
         );
 
-        $source = dirname(__DIR__, 2).'/database/migrations/2026_12_03_000001_create_posts_table.php';
-        copy($source, $this->root.'/database/migrations/'.basename($source));
+        foreach (glob(dirname(__DIR__, 2).'/database/migrations/*.php') ?: [] as $source) {
+            copy($source, $this->root.'/database/migrations/'.basename($source));
+        }
 
         new Application($this->root);
     }
@@ -57,12 +58,13 @@ final class DatabaseCliTest extends TestCase
         [$code, $output] = $this->runCli(['migrate']);
 
         self::assertSame(0, $code);
-        self::assertStringContainsString('Ran 1 migration(s).', $output);
+        self::assertStringContainsString('Ran 2 migration(s).', $output);
         self::assertFileExists($this->root.'/database/database.sqlite');
 
         $tables = app()->db()->connection()->tables();
         self::assertContains('posts', $tables);
         self::assertContains('comments', $tables);
+        self::assertContains('users', $tables);
         self::assertContains('migrations', $tables);
 
         [$code, $output] = $this->runCli(['db:seed']);

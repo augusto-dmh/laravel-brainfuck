@@ -36,10 +36,7 @@ abstract class Facade
         return self::$application;
     }
 
-    /** @return array<int, mixed> */
-    /**
-     * @param  array<int, mixed>  $arguments
-     */
+    /** @param  array<int, mixed>  $arguments */
     public static function __callStatic(string $method, array $arguments): mixed
     {
         $instance = static::application()->make(static::getFacadeAccessor());

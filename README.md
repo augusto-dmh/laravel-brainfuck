@@ -8,9 +8,10 @@ system, and no quarterly roadmap: eight instructions and a 30,000-cell tape.
 
 This is a real framework, not a landing page. Routing, middleware, request and
 response objects, a service container, configuration, a PDO database layer with
-models, migrations and relations, HTML-escaping views, a template compiler, an
-ahead-of-time Brainfuck-to-PHP compiler, an artisan-style CLI, a development
-server, and a PHPUnit suite that proves the whole thing works.
+models, migrations and relations, sessions, CSRF protection, validation,
+password hashing, authentication, gates and policies, HTML-escaping views, a
+template compiler, an ahead-of-time Brainfuck-to-PHP compiler, an artisan-style
+CLI, a development server, and a PHPUnit suite that proves the whole thing works.
 
 > The framework is PHP. The application logic is Brainfuck. Obviously.
 
@@ -31,7 +32,9 @@ php artisan bf:serve
 ```
 
 Open <http://127.0.0.1:8000>, then visit <http://127.0.0.1:8000/blog> for a
-SQLite-backed page rendered by a Brainfuck template.
+SQLite-backed page rendered by a Brainfuck template. The seeded account is
+`demo@example.com` / `password`; sign in at `/login`, register at `/register`,
+and land on the protected `/dashboard`.
 
 ```bash
 php artisan route:list
@@ -131,7 +134,8 @@ echo $post->comments()->count(); // HasMany
   status.
 - `Model` provides fillable attributes, casts, timestamps, dirty tracking,
   `find`/`create`/`save`/`update`/`delete`, and `HasMany` / `BelongsTo` relations.
-- `Seeder` runs database seeders; the demo ships with `PostSeeder`.
+- `Seeder` runs database seeders; the demo ships with `PostSeeder` and
+  `UserSeeder`.
 
 ```bash
 php artisan migrate
@@ -146,6 +150,64 @@ php artisan about
 
 Configuration lives in `config/app.php` and `config/database.php`, with `.env`
 overrides. SQLite is the default and needs no server.
+
+## Sessions, validation and auth
+
+Sessions use a filesystem driver by default and are started by middleware. The
+cookie is HTTP-only, the id is rotated on login and logout, and flash data
+survives exactly one redirect.
+
+```php
+use Laravel\Brainfuck\Http\Request;
+use Laravel\Brainfuck\Http\Response;
+
+$router->post('/posts', function (Request $request) {
+    $data = $request->validate([
+        'title' => 'required|string|min:3|max:120',
+        'email' => 'required|email|unique:users,email',
+        'body' => 'nullable|string',
+    ]);
+
+    $request->session()->flash('status', 'Post saved.');
+
+    return Response::redirect('/blog');
+});
+```
+
+- `Session\Store` — attributes, flash data, old input, errors and the CSRF token.
+- `Session\FileHandler` + `Session\Manager` — persistence, expiry, garbage
+  collection and id rotation.
+- `Http\Cookie` + `Http\CookieJar` — validated cookies queued onto the response,
+  with multiple `Set-Cookie` headers preserved.
+- `StartSession` and `VerifyCsrfToken` middleware — cookie round-trip and 419
+  rejection for state-changing requests, with `_token` or `X-CSRF-TOKEN`.
+- `Validation\Validator` — required, string, integer, numeric, boolean, accepted,
+  email, url, ip, date, array, json, alpha, alpha_dash, alpha_num, uuid, min,
+  max, size, between, confirmed, same, different, in, not_in, regex, unique and
+  exists.
+- `Hashing\Hasher` — bcrypt or argon2id through PHP's `password_*` API.
+- `Auth\SessionGuard` + `EloquentUserProvider` — attempt, login, logout,
+  remember-me tokens (stored hashed) and credential rehashing.
+- `Auth\Access\Gate` — closure abilities, policies, `before`, `any`/`none`, and
+  `AuthorizationException` rendered as 403 or JSON.
+- `Authenticate` and `RedirectIfAuthenticated` middleware.
+
+```php
+use App\Models\User;
+use Laravel\Brainfuck\Http\Response;
+use Laravel\Brainfuck\Support\Facades\Auth;
+use Laravel\Brainfuck\Support\Facades\Gate;
+
+if (Auth::attempt(['email' => $email, 'password' => $password], remember: true)) {
+    return Response::redirect('/dashboard');
+}
+
+Gate::define('manage-tape', fn (User $user): bool => $user->email === 'admin@example.com');
+Gate::authorize('manage-tape');
+```
+
+The demo's login, registration and dashboard pages are Brainfuck templates; the
+form posts are CSRF-protected and the credentials never leave the host runtime.
 
 ## The HTTP kernel
 
@@ -229,8 +291,9 @@ composer check       # both
 ```
 
 The suite covers the parser, interpreter, compiler parity, template escaping and
-caching, routing, middleware, handler injection, error handling, the CLI, and the
-demo application over real HTTP semantics.
+caching, routing, middleware, handler injection, error handling, sessions,
+cookies, CSRF, validation, hashing, authentication, gates, the CLI, and the demo
+application over real HTTP semantics.
 
 End-to-end verification against a real server and the real CLI:
 
@@ -238,6 +301,7 @@ End-to-end verification against a real server and the real CLI:
 bash scripts/smoke.sh
 bash scripts/cli-smoke.sh
 bash scripts/serve-smoke.sh
+bash scripts/auth-smoke.sh
 ```
 
 ## Architecture
@@ -264,7 +328,11 @@ Response ◀──────────────────────�
 - `src/Foundation/Application.php` — bootstrap, paths, container, config
 - `src/Database/` — connections, query builder, schema, migrations, models,
   relations, seeders
-- `src/Http/` — request, response, routing, kernel
+- `src/Session/` — file-backed session store and manager
+- `src/Validation/` — rule-based validator and validation exceptions
+- `src/Hashing/` — password hashing
+- `src/Auth/` — guards, user providers, gates and policies
+- `src/Http/` — request, response, routing, kernel, cookies and middleware
 - `src/Console/Application.php` — the CLI
 - `app/` — demo application, models, and routes
 - `config/` — application and database configuration

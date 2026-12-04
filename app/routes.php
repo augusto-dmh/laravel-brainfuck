@@ -5,13 +5,21 @@ declare(strict_types=1);
 use Laravel\Brainfuck\Bf;
 use Laravel\Brainfuck\Builder;
 use Laravel\Brainfuck\Console\Application;
+use Laravel\Brainfuck\Http\Middleware\Authenticate;
+use Laravel\Brainfuck\Http\Middleware\RedirectIfAuthenticated;
+use Laravel\Brainfuck\Http\Middleware\StartSession;
+use Laravel\Brainfuck\Http\Middleware\VerifyCsrfToken;
 use Laravel\Brainfuck\Http\Request;
 use Laravel\Brainfuck\Http\Response;
 use Laravel\Brainfuck\Http\Router;
+use Laravel\Brainfuck\Foundation\Application as FoundationApplication;
 use Laravel\Brainfuck\Machine;
 use Laravel\Brainfuck\Program;
 use Laravel\Brainfuck\Template;
+use Laravel\Brainfuck\Support\Facades\Auth;
+use Laravel\Brainfuck\Support\Facades\Hash;
 use App\Models\Post;
+use App\Models\User;
 
 $machine = new Machine();
 $template = new Template($machine);
@@ -22,6 +30,13 @@ if ($landing === false) {
 }
 
 $router = new Router();
+
+if (FoundationApplication::instance() !== null) {
+    $router->middleware([
+        StartSession::class,
+        VerifyCsrfToken::class,
+    ]);
+}
 
 $router->get('/', function () use ($template, $landing): Response {
     return Response::html($template->render($landing, [
@@ -249,6 +264,215 @@ HTML, [
         'comments' => $comments,
     ]));
 });
+
+$authLayout = static function (string $heading, string $content) use ($template): Response {
+    return Response::html($template->render(<<<'HTML'
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ heading }} — Laravel Brainfuck</title>
+    <style>
+        :root { --bg: #0b0b0f; --panel: #121218; --line: #2a2a33; --text: #f5f5f7; --muted: #9b9ba3; --red: #ff2d20; }
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 17px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        main { width: min(560px, calc(100vw - 32px)); padding: 40px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+        h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.05; margin: 8px 0 12px; }
+        a { color: var(--red); }
+        .eyebrow { color: var(--red); text-transform: uppercase; letter-spacing: .18em; font-size: 11px; margin: 0; }
+        .lede { color: var(--muted); margin: 0 0 24px; font-size: 15px; }
+        form { display: grid; gap: 14px; }
+        label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+        input[type=email], input[type=password], input[type=text] { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #0b0b0f; color: var(--text); font: inherit; }
+        input:focus { outline: 2px solid var(--red); outline-offset: 1px; }
+        .check { display: flex; align-items: center; gap: 8px; }
+        button { justify-self: start; padding: 11px 20px; border: 0; border-radius: 9px; background: var(--red); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+        button.danger { background: #3a1210; color: #ff8d84; border: 1px solid #64211d; }
+        .errors { border: 1px solid #64211d; background: #1f0d0c; color: #ff8d84; border-radius: 9px; padding: 10px 14px; margin: 0 0 18px; font-size: 14px; }
+        .errors p { margin: 0; }
+        .alt { color: var(--muted); font-size: 14px; margin: 22px 0 0; }
+        .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 20px; }
+        .card p { display: flex; justify-content: space-between; gap: 16px; margin: 0; padding: 6px 0; border-bottom: 1px solid #1d1d24; }
+        .card p:last-child { border-bottom: 0; }
+        .card span { color: var(--muted); }
+    </style>
+</head>
+<body>
+<main>
+    <p class="eyebrow">Laravel Brainfuck</p>
+    <h1>{{ heading }}</h1>
+    {!! content !!}
+</main>
+</body>
+</html>
+HTML, [
+        'heading' => $heading,
+        'content' => $content,
+    ]));
+};
+
+$errorsBlock = static function (Request $request): string {
+    $session = $request->sessionOrNull();
+
+    if ($session === null) {
+        return '';
+    }
+
+    $messages = [];
+
+    foreach ($session->errors() as $list) {
+        foreach ($list as $message) {
+            $messages[] = htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+    }
+
+    if ($messages === []) {
+        return '';
+    }
+
+    return '<div class="errors">'.implode('', array_map(
+        static fn (string $message): string => '<p>'.$message.'</p>',
+        $messages,
+    )).'</div>';
+};
+
+$oldString = static function (Request $request, string $key): string {
+    $value = $request->old($key);
+
+    return is_string($value) ? $value : '';
+};
+
+$router->get('/login', function (Request $request) use ($template, $authLayout, $errorsBlock, $oldString): Response {
+    $content = $template->render(<<<'HTML'
+<p class="lede">Sign in to prove you are a person with a tape. Demo account: <strong>demo@example.com</strong> / <strong>password</strong>.</p>
+{!! errors !!}
+<form method="post" action="/login">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <label>Email
+        <input type="email" name="email" value="{{ email }}" required autofocus>
+    </label>
+    <label>Password
+        <input type="password" name="password" required>
+    </label>
+    <label class="check"><input type="checkbox" name="remember" value="1"> Remember this tape</label>
+    <button type="submit">Sign in</button>
+</form>
+<p class="alt">No account? <a href="/register">Register</a> · <a href="/">Home</a></p>
+HTML, [
+        'csrf' => $request->session()->token(),
+        'email' => $oldString($request, 'email'),
+        'errors' => $errorsBlock($request),
+    ]);
+
+    return $authLayout('Sign in', $content);
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->post('/login', function (Request $request): Response {
+    $credentials = $request->validate([
+        'email' => 'required|email',
+        'password' => 'required|string',
+    ]);
+
+    $remember = $request->input('remember') === '1';
+
+    if (! Auth::attempt($credentials, $remember)) {
+        $request->session()->flashErrors([
+            'email' => ['These credentials do not match our records.'],
+        ]);
+        $request->session()->flashInput(['email' => $credentials['email']]);
+
+        return Response::redirect('/login');
+    }
+
+    $intended = $request->session()->pull('url.intended', '/dashboard');
+
+    return Response::redirect(is_string($intended) && str_starts_with($intended, '/') && ! str_starts_with($intended, '//') ? $intended : '/dashboard');
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->get('/register', function (Request $request) use ($template, $authLayout, $errorsBlock, $oldString): Response {
+    $content = $template->render(<<<'HTML'
+<p class="lede">Create an account. The password is hashed, the tape is not judged.</p>
+{!! errors !!}
+<form method="post" action="/register">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <label>Name
+        <input type="text" name="name" value="{{ name }}" required autofocus>
+    </label>
+    <label>Email
+        <input type="email" name="email" value="{{ email }}" required>
+    </label>
+    <label>Password
+        <input type="password" name="password" required>
+    </label>
+    <label>Confirm password
+        <input type="password" name="password_confirmation" required>
+    </label>
+    <button type="submit">Create account</button>
+</form>
+<p class="alt">Already registered? <a href="/login">Sign in</a> · <a href="/">Home</a></p>
+HTML, [
+        'csrf' => $request->session()->token(),
+        'name' => $oldString($request, 'name'),
+        'email' => $oldString($request, 'email'),
+        'errors' => $errorsBlock($request),
+    ]);
+
+    return $authLayout('Create an account', $content);
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->post('/register', function (Request $request): Response {
+    $validated = $request->validate([
+        'name' => 'required|string|min:2|max:80',
+        'email' => 'required|email|unique:users,email',
+        'password' => 'required|string|min:8|confirmed',
+    ]);
+
+    $user = User::create([
+        'name' => (string) $validated['name'],
+        'email' => (string) $validated['email'],
+        'password' => Hash::make((string) $validated['password']),
+    ]);
+
+    Auth::login($user);
+
+    return Response::redirect('/dashboard');
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->post('/logout', function (): Response {
+    Auth::logout();
+
+    return Response::redirect('/');
+})->middleware([Authenticate::class]);
+
+$router->get('/dashboard', function (Request $request) use ($template, $authLayout): Response {
+    $user = Auth::user();
+
+    if (! $user instanceof User) {
+        return Response::redirect('/login');
+    }
+
+    $content = $template->render(<<<'HTML'
+<p class="lede">The session is signed, the cookie is rotated, the tape is yours.</p>
+<div class="card">
+    <p><span>Name</span><strong>{{ name }}</strong></p>
+    <p><span>Email</span><strong>{{ email }}</strong></p>
+    <p><span>User id</span><strong>{{ id }}</strong></p>
+</div>
+<form method="post" action="/logout">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <button type="submit" class="danger">Sign out</button>
+</form>
+<p class="alt"><a href="/blog">Read the blog</a> · <a href="/">Home</a></p>
+HTML, [
+        'name' => (string) $user->name,
+        'email' => (string) $user->email,
+        'id' => $user->getAuthIdentifier(),
+        'csrf' => $request->session()->token(),
+    ]);
+
+    return $authLayout('Dashboard', $content);
+})->middleware([Authenticate::class]);
 
 $router->fallback(function () use ($template): Response {
     return Response::html($template->render(<<<'HTML'

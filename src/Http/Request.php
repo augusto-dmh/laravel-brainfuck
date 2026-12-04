@@ -4,13 +4,24 @@ declare(strict_types=1);
 
 namespace Laravel\Brainfuck\Http;
 
+use Laravel\Brainfuck\Session\Store;
+use Laravel\Brainfuck\Support\Arr;
+use Laravel\Brainfuck\Validation\Validator;
+use RuntimeException;
+
 final class Request
 {
+    private ?Store $session = null;
+
+    /** @var array<string, mixed> */
+    private array $attributes = [];
+
     /**
      * @param  array<string, string>  $query
      * @param  array<string, string>  $headers
      * @param  array<string, string>  $headerLookup
      * @param  array<string, string>  $queryLookup
+     * @param  array<string, string>  $cookies
      */
     private function __construct(
         private readonly string $method,
@@ -19,6 +30,7 @@ final class Request
         private readonly array $headers,
         private readonly array $headerLookup,
         private readonly array $queryLookup,
+        private readonly array $cookies,
         private readonly string $body,
     ) {
     }
@@ -51,8 +63,9 @@ final class Request
 
         [$normalizedHeaders, $headerLookup] = self::normalizeHeaders($headers);
         $queryLookup = self::normalizeLookup($query);
+        $cookies = self::parseCookies(self::findHeader($normalizedHeaders, 'cookie') ?? '');
 
-        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $body);
+        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body);
     }
 
     public static function fromGlobals(): self
@@ -88,6 +101,13 @@ final class Request
             }
         }
 
+        $cookies = [];
+        foreach ($_COOKIE as $key => $value) {
+            if (is_string($key) && is_string($value)) {
+                $cookies[$key] = $value;
+            }
+        }
+
         $body = file_get_contents('php://input');
         if ($body === false) {
             $body = '';
@@ -105,7 +125,7 @@ final class Request
             $path = '/'.$path;
         }
 
-        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $body);
+        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body);
     }
 
     public function method(): string
@@ -150,14 +170,182 @@ final class Request
         return $this->headers;
     }
 
+    public function cookie(string $name, ?string $default = null): ?string
+    {
+        return $this->cookies[$name] ?? $default;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function cookies(): array
+    {
+        return $this->cookies;
+    }
+
     public function body(): string
     {
         return $this->body;
     }
 
+    /**
+     * Body parameters (form-encoded or JSON), without query parameters.
+     *
+     * @return array<string, mixed>
+     */
+    public function all(): array
+    {
+        $contentType = strtolower($this->header('Content-Type') ?? '');
+
+        if (str_contains($contentType, 'json')) {
+            $decoded = json_decode($this->body, true);
+
+            if (! is_array($decoded)) {
+                return [];
+            }
+
+            $input = [];
+            foreach ($decoded as $key => $value) {
+                if (is_string($key)) {
+                    $input[$key] = $value;
+                }
+            }
+
+            return $input;
+        }
+
+        $parsed = [];
+        if ($this->body !== '') {
+            parse_str($this->body, $parsed);
+        }
+
+        $input = [];
+        foreach ($parsed as $key => $value) {
+            if (is_string($key)) {
+                $input[$key] = $value;
+            }
+        }
+
+        return $input;
+    }
+
+    public function input(string $key, mixed $default = null): mixed
+    {
+        $input = $this->all();
+
+        if (Arr::has($input, $key)) {
+            return Arr::get($input, $key, $default);
+        }
+
+        return Arr::get($this->query, $key, $default);
+    }
+
+    public function has(string $key): bool
+    {
+        return Arr::has($this->all(), $key) || Arr::has($this->query, $key);
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @return array<string, mixed>
+     */
+    public function only(array $keys): array
+    {
+        $values = [];
+
+        foreach ($keys as $key) {
+            if ($this->has($key)) {
+                $values[$key] = $this->input($key);
+            }
+        }
+
+        return $values;
+    }
+
+    public function old(string $key, mixed $default = null): mixed
+    {
+        $session = $this->sessionOrNull();
+
+        if ($session === null) {
+            return $default;
+        }
+
+        return Arr::get($session->oldInput(), $key, $default);
+    }
+
+    /**
+     * @param  array<string, string|list<string>>  $rules
+     * @param  array<string, string>  $messages
+     * @return array<string, mixed>
+     */
+    public function validate(array $rules, array $messages = []): array
+    {
+        return Validator::make($this->all(), $rules, $messages)->validate();
+    }
+
     public function isMethod(string $method): bool
     {
         return $this->method === strtoupper($method);
+    }
+
+    public function isReading(): bool
+    {
+        return in_array($this->method, ['GET', 'HEAD', 'OPTIONS'], true);
+    }
+
+    public function expectsJson(): bool
+    {
+        $accept = strtolower($this->header('Accept') ?? '');
+
+        return str_contains($accept, 'application/json')
+            || str_contains($accept, 'application/*+json')
+            || strtolower($this->header('X-Requested-With') ?? '') === 'xmlhttprequest';
+    }
+
+    public function ip(): string
+    {
+        $ip = $_SERVER['REMOTE_ADDR'] ?? null;
+
+        return is_string($ip) && $ip !== '' ? $ip : '127.0.0.1';
+    }
+
+    public function setSession(Store $session): void
+    {
+        $this->session = $session;
+    }
+
+    public function setAttribute(string $key, mixed $value): void
+    {
+        $this->attributes[$key] = $value;
+    }
+
+    public function attribute(string $key, mixed $default = null): mixed
+    {
+        return array_key_exists($key, $this->attributes) ? $this->attributes[$key] : $default;
+    }
+
+    public function hasAttribute(string $key): bool
+    {
+        return array_key_exists($key, $this->attributes);
+    }
+
+    public function hasSession(): bool
+    {
+        return $this->session !== null;
+    }
+
+    public function sessionOrNull(): ?Store
+    {
+        return $this->session;
+    }
+
+    public function session(): Store
+    {
+        if ($this->session === null) {
+            throw new RuntimeException('No session is attached to this request.');
+        }
+
+        return $this->session;
     }
 
     /**
@@ -194,5 +382,49 @@ final class Request
         }
 
         return $lookup;
+    }
+
+    /**
+     * @param array<string, string> $headers
+     */
+    private static function findHeader(array $headers, string $name): ?string
+    {
+        foreach ($headers as $header => $value) {
+            if (strcasecmp($header, $name) === 0) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function parseCookies(string $header): array
+    {
+        if ($header === '') {
+            return [];
+        }
+
+        $cookies = [];
+
+        foreach (explode(';', $header) as $pair) {
+            $position = strpos($pair, '=');
+
+            if ($position === false) {
+                continue;
+            }
+
+            $name = trim(substr($pair, 0, $position));
+
+            if ($name === '') {
+                continue;
+            }
+
+            $cookies[$name] = rawurldecode(trim(substr($pair, $position + 1)));
+        }
+
+        return $cookies;
     }
 }

@@ -47,6 +47,20 @@ final class HttpTest extends TestCase
         $this->assertSame('text/plain', $request->header('CONTENT-TYPE'));
     }
 
+    public function testRequestAttributesDefaultAndPersist(): void
+    {
+        $request = Request::create('GET', '/');
+
+        $this->assertFalse($request->hasAttribute('router.matched'));
+        $this->assertNull($request->attribute('router.matched'));
+        $this->assertSame('fallback', $request->attribute('router.matched', 'fallback'));
+
+        $request->setAttribute('router.matched', false);
+
+        $this->assertTrue($request->hasAttribute('router.matched'));
+        $this->assertFalse($request->attribute('router.matched', true));
+    }
+
     public function testRequestFromGlobals(): void
     {
         $oldServer = $_SERVER;

@@ -12,6 +12,9 @@ final class Response
     /** @var array<string, string> */
     private array $headers;
 
+    /** @var array<string, Cookie> */
+    private array $cookies = [];
+
     /**
      * @param array<string, string> $headers
      */
@@ -130,12 +133,44 @@ final class Response
         return $clone;
     }
 
+    public function withCookie(Cookie $cookie): self
+    {
+        $clone = clone $this;
+        $clone->cookies[$cookie->name()] = $cookie;
+
+        return $clone;
+    }
+
+    public function withoutCookie(string $name): self
+    {
+        $clone = clone $this;
+        unset($clone->cookies[$name]);
+
+        return $clone;
+    }
+
+    /**
+     * @return array<string, Cookie>
+     */
+    public function cookies(): array
+    {
+        return $this->cookies;
+    }
+
+    public function cookie(string $name): ?Cookie
+    {
+        return $this->cookies[$name] ?? null;
+    }
+
     public function send(): void
     {
         if (! headers_sent()) {
             http_response_code($this->status);
             foreach ($this->headers as $name => $value) {
                 header($name.': '.$value, false);
+            }
+            foreach ($this->cookies as $cookie) {
+                header('Set-Cookie: '.$cookie->toHeader(), false);
             }
         }
 

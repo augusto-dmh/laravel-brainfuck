@@ -5,9 +5,16 @@ declare(strict_types=1);
 namespace Laravel\Brainfuck\Foundation;
 
 use Laravel\Brainfuck\Config\Repository;
+use Laravel\Brainfuck\Auth\Access\Gate;
+use Laravel\Brainfuck\Auth\AuthManager;
 use Laravel\Brainfuck\Database\Connection;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Database\Schema\Builder as SchemaBuilder;
+use Laravel\Brainfuck\Hashing\Hasher;
+use Laravel\Brainfuck\Http\CookieJar;
+use Laravel\Brainfuck\Session\FileHandler;
+use Laravel\Brainfuck\Session\Handler;
+use Laravel\Brainfuck\Session\Manager as SessionManager;
 use Laravel\Brainfuck\Support\Container;
 use Laravel\Brainfuck\Support\Env;
 use Laravel\Brainfuck\Support\Facades\Facade;
@@ -170,6 +177,95 @@ final class Application
         $this->container->bind(SchemaBuilder::class, fn () => $this->db()->schema());
         $this->container->singleton('db.schema', fn () => $this->db()->schema());
 
+        $this->container->singleton(CookieJar::class, fn (): CookieJar => new CookieJar());
+        $this->container->singleton(SessionManager::class, fn (): SessionManager => $this->createSessionManager());
+        $this->container->bind(Handler::class, fn (): Handler => $this->sessionManager()->handler());
+        $this->container->singleton(Hasher::class, fn (): Hasher => $this->createHasher());
+        $this->container->singleton(AuthManager::class, fn (): AuthManager => new AuthManager($this));
+        $this->container->singleton(Gate::class, fn (): Gate => new Gate($this));
+
         Facade::setApplication($this);
+    }
+
+    public function sessionManager(): SessionManager
+    {
+        $manager = $this->container->make(SessionManager::class);
+
+        if (! $manager instanceof SessionManager) {
+            throw new RuntimeException('The session manager could not be resolved.');
+        }
+
+        return $manager;
+    }
+
+    private function createSessionManager(): SessionManager
+    {
+        $config = $this->config->get('session', []);
+
+        if (! is_array($config)) {
+            $config = [];
+        }
+
+        $path = $config['path'] ?? null;
+        $path = is_string($path) && $path !== '' ? $path : $this->basePath('storage/framework/sessions');
+
+        $lifetime = $config['lifetime'] ?? 120;
+        $lifetime = is_int($lifetime) && $lifetime > 0 ? $lifetime : 120;
+
+        $cookie = $config['cookie'] ?? 'brainfuck_session';
+        $cookie = is_string($cookie) && $cookie !== '' ? $cookie : 'brainfuck_session';
+
+        $domain = $config['domain'] ?? '';
+        $domain = is_string($domain) ? $domain : '';
+
+        $sameSite = $config['same_site'] ?? 'Lax';
+        $sameSite = is_string($sameSite) && $sameSite !== '' ? $sameSite : 'Lax';
+
+        $secure = (bool) ($config['secure'] ?? false);
+        $httpOnly = (bool) ($config['http_only'] ?? true);
+
+        return new SessionManager(
+            new FileHandler($path, $lifetime * 60),
+            $cookie,
+            $lifetime * 60,
+            '/',
+            $domain,
+            $secure,
+            $httpOnly,
+            $sameSite,
+        );
+    }
+
+    private function createHasher(): Hasher
+    {
+        $config = $this->config->get('hashing', []);
+
+        if (! is_array($config)) {
+            $config = [];
+        }
+
+        $driver = $config['driver'] ?? 'bcrypt';
+        $driver = is_string($driver) ? strtolower($driver) : 'bcrypt';
+
+        if ($driver === 'argon2id' && defined('PASSWORD_ARGON2ID')) {
+            $argon = $config['argon'] ?? [];
+            $argon = is_array($argon) ? $argon : [];
+
+            $memory = $argon['memory'] ?? 65536;
+            $time = $argon['time'] ?? 4;
+            $threads = $argon['threads'] ?? 1;
+
+            return new Hasher('argon2id', [
+                'memory_cost' => is_int($memory) ? $memory : 65536,
+                'time_cost' => is_int($time) ? $time : 4,
+                'threads' => is_int($threads) ? $threads : 1,
+            ]);
+        }
+
+        $bcrypt = $config['bcrypt'] ?? [];
+        $bcrypt = is_array($bcrypt) ? $bcrypt : [];
+        $rounds = $bcrypt['rounds'] ?? 12;
+
+        return new Hasher('bcrypt', ['cost' => is_int($rounds) ? $rounds : 12]);
     }
 }
