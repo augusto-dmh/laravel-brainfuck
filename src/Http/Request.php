@@ -34,6 +34,7 @@ final class Request
         private readonly array $cookies,
         private readonly string $body,
         private readonly array $files = [],
+        private readonly string $queryString = '',
     ) {
     }
 
@@ -68,7 +69,7 @@ final class Request
         $queryLookup = self::normalizeLookup($query);
         $cookies = self::parseCookies(self::findHeader($normalizedHeaders, 'cookie') ?? '');
 
-        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body, $files);
+        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body, $files, $parts['query'] ?? '');
     }
 
     public static function fromGlobals(): self
@@ -129,7 +130,7 @@ final class Request
             $path = '/'.$path;
         }
 
-        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body, $files);
+        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body, $files, $parts['query'] ?? '');
     }
 
     public function method(): string
@@ -140,6 +141,16 @@ final class Request
     public function path(): string
     {
         return $this->path;
+    }
+
+    public function queryString(): string
+    {
+        return $this->queryString;
+    }
+
+    public function fullUrl(): string
+    {
+        return $this->queryString === '' ? $this->path : $this->path.'?'.$this->queryString;
     }
 
     public function query(string $key, ?string $default = null): ?string

@@ -241,6 +241,95 @@ Mail::to('user@example.com')->send(new WelcomeEmail($user));
   real `smtp` transports (STARTTLS, AUTH LOGIN, dot-stuffing).
 - `Mail\Messages\ResetPassword` and `VerifyEmail` mailables used by the demo.
 
+### Notifications
+
+Notifications choose their own channels. `mail` uses the mail layer and
+`database` stores a row in the `notifications` table; custom channels can be
+registered on the sender.
+
+```php
+use App\Models\User;
+use Laravel\Brainfuck\Mail\Message;
+use Laravel\Brainfuck\Notifications\Notification;
+
+final class InvoicePaid extends Notification
+{
+    public function via(object $notifiable): array
+    {
+        return ['mail', 'database'];
+    }
+
+    public function toMail(object $notifiable): Message
+    {
+        return (new Message())->subject('Invoice paid')->text('Thanks.');
+    }
+
+    public function toDatabase(object $notifiable): array
+    {
+        return ['invoice' => 42];
+    }
+}
+
+$user->notify(new InvoicePaid());
+$user->unreadNotificationCount();
+```
+
+`Notifiable` adds `notify()`, `notifications()`, `unreadNotifications()` and
+`unreadNotificationCount()` to a model. `DatabaseNotification::markAsRead()`
+and `markAsUnread()` flip the read timestamp.
+
+### Signed URLs and the HTTP client
+
+`UrlSigner` signs a URL with HMAC-SHA256 and an optional expiry;
+`ValidateSignature` turns a missing, tampered or expired signature into a 403
+page or JSON response.
+
+```php
+use Laravel\Brainfuck\Http\Middleware\ValidateSignature;
+use Laravel\Brainfuck\Http\UrlSigner;
+
+$url = app(UrlSigner::class)->sign('/downloads/tape.txt', time() + 300);
+$router->get('/downloads/tape.txt', $handler)->middleware([ValidateSignature::class]);
+```
+
+`Http\Client\Client` speaks HTTP through PHP's stream wrapper. It supports all
+verbs, JSON and form bodies, bearer and basic auth, timeouts, redirects and
+retries, and exposes status, headers, body and JSON helpers.
+
+```php
+use Laravel\Brainfuck\Support\Facades\Http;
+
+$response = Http::withToken($token)
+    ->post('https://api.example.com/users')
+    ->asJson(['name' => 'Tape'])
+    ->retry(2)
+    ->send();
+
+$user = $response->throw()->json();
+```
+
+### Social login
+
+`Auth\Social` implements the OAuth 2.0 authorization-code flow for GitHub and
+Google. `SocialManager` is configured by `config/services.php`; drivers are
+resolved through `Social::driver()` and can be extended at runtime.
+
+```php
+use Laravel\Brainfuck\Http\Response;
+use Laravel\Brainfuck\Support\Facades\Social;
+
+$driver = Social::driver('github');
+return Response::redirect($driver->redirectUrl($state));
+
+$profile = $driver->userFromCode($code);
+$user = User::query()->where('email', $profile->email)->first();
+```
+
+The demo exposes `/auth/{provider}/redirect` and `/auth/{provider}/callback`,
+verifies the session state, links or creates the user, marks the email verified
+and signs them in. Providers without credentials render a 503 page instead of
+pretending to work.
+
 ## The HTTP kernel
 
 ```php
@@ -363,12 +452,15 @@ Response ◀──────────────────────�
 - `src/Session/` — file-backed session store and manager
 - `src/Validation/` — rule-based validator and validation exceptions
 - `src/Hashing/` — password hashing
-- `src/Auth/` — guards, user providers, gates, policies, password brokers and
-  email verification
+- `src/Auth/` — guards, user providers, gates, policies, password brokers,
+  email verification and OAuth drivers
 - `src/Cache/` — array, file and database stores plus repositories
 - `src/Filesystem/` — local disks and path-safe file operations
 - `src/Mail/` — messages, mailables, MIME rendering and transports
-- `src/Http/` — request, response, routing, kernel, cookies, uploads and middleware
+- `src/Notifications/` — notification channels, database notifications and the
+  `Notifiable` trait
+- `src/Http/` — request, response, routing, kernel, cookies, uploads, signed
+  URLs, middleware and the HTTP client
 - `src/Console/Application.php` — the CLI
 - `app/` — demo application, models, and routes
 - `config/` — application and database configuration

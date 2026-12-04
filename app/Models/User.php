@@ -9,10 +9,13 @@ use Laravel\Brainfuck\Auth\Authenticatable;
 use Laravel\Brainfuck\Auth\CanResetPassword;
 use Laravel\Brainfuck\Auth\MustVerifyEmail;
 use Laravel\Brainfuck\Database\Model;
+use Laravel\Brainfuck\Notifications\Notifiable;
 use RuntimeException;
 
 final class User extends Model implements Authenticatable, CanResetPassword, MustVerifyEmail
 {
+    use Notifiable;
+
     protected string $table = 'users';
 
     /** @var list<string> */

@@ -1,7 +1,7 @@
 # STATE
 
-**Current phase:** 3 — Cache, storage, mail, password reset and email verification
-**Last gate:** Phase 3 core: 373 tests, 1755 assertions, PHPStan level 8 clean, HTTP/CLI/serve/auth smoke green.
+**Current phase:** 4 — Queues, workflows and scheduling
+**Last gate:** Phase 3 done: 411 tests, 1979 assertions, PHPStan level 8 clean, HTTP/CLI/serve/auth/HTTP-client smoke green.
 
 ## Phase 1 work
 
@@ -35,8 +35,10 @@
 | Mail | `src/Mail/*`, `config/mail.php`, `Mail` facade, MIME, SMTP/log/array transports | Done |
 | Password reset | `src/Auth/Passwords/*`, reset/forgot routes, `ResetPassword` mailable | Done |
 | Email verification | `src/Auth/Verification/*`, verification routes, `VerifyEmail` mailable | Done |
-| Notifications | Mail and database channels | Pending |
-| Social login | OAuth contract and drivers | Pending |
+| Notifications | `src/Notifications/*`, `notifications` migration, `Notification` facade | Done |
+| Signed URLs | `src/Http/UrlSigner.php`, `ValidateSignature`, `Request::fullUrl()` | Done |
+| HTTP client | `src/Http/Client/*`, `config/http.php`, `Http` facade, `http()` helper | Done |
+| Social login | `src/Auth/Social/*`, `config/services.php`, GitHub/Google drivers, demo routes | Done |
 
 ## Decisions
 
@@ -57,6 +59,14 @@
   AUTH LOGIN and dot-stuffs message bodies.
 - Password reset and email verification tokens are stored as SHA-256 hashes,
   expire on a clock and are consumed once.
+- Notifications resolve channels at runtime; mail recipients come from an
+  explicit message, a route override or the notifiable's email attribute.
+- Signed URLs are HMAC-SHA256 over the URL without the signature, with an
+  optional expiry; tampering or expiry yields 403.
+- The HTTP client uses PHP streams with TLS verification, no production
+  dependency; retries cover connection failures and 5xx responses.
+- Social login implements OAuth 2.0 authorization-code with session state;
+  GitHub fetches a verified email when the profile hides it.
 
 ## Phase 3 plan
 
@@ -64,14 +74,25 @@
 2. ~~Filesystem abstraction, local disk, uploads and MIME checks.~~
 3. ~~Mail transports (log, file, SMTP), Mailable objects and Brainfuck-rendered mail views.~~
 4. ~~Password reset and email verification on top of the mail layer.~~
-5. Signed URLs and signature validation middleware.
-6. Notifications over mail and database channels.
-7. Social login drivers behind a contract, with a fake driver for tests.
-8. Gate: full suite, PHPStan, smoke and commit.
+5. ~~Signed URLs and signature validation middleware.~~
+6. ~~Notifications over mail and database channels.~~
+7. ~~Social login drivers behind a contract, with runtime custom providers for tests.~~
+8. ~~HTTP client with JSON/form bodies, auth, retries and response helpers.~~
+9. ~~Gate: full suite, PHPStan, smoke and commit.~~
+
+## Phase 4 plan
+
+1. Database queue with push, reserve, release, delete, attempts, backoff and a
+   failed-jobs table.
+2. `queue:work`, `queue:failed`, `queue:retry` and `queue:flush`.
+3. Jobs as PHP classes and Brainfuck programs with serialized payloads.
+4. Durable workflows: steps, checkpoints, sleeps, resume and failure handling.
+5. Scheduler: cron expressions, `schedule:run`, `schedule:work`, overlap locks.
 
 ## Next actions
 
-1. Build signed URLs and the signature middleware.
-2. Build notifications: contract, mail/database channels, migration and tests.
-3. Build the HTTP client and social login contract, drivers and fake driver.
-4. Run `composer check`, all smoke tests and commit Phase 3.
+1. Build the queue contracts, database driver, worker and CLI commands.
+2. Add job serialization, Brainfuck job handlers and tests.
+3. Build durable workflows on top of the queue.
+4. Add the scheduler and overlap protection.
+5. Run `composer check`, all smoke tests and commit Phase 4.

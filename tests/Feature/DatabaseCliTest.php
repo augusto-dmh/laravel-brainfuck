@@ -58,7 +58,7 @@ final class DatabaseCliTest extends TestCase
         [$code, $output] = $this->runCli(['migrate']);
 
         self::assertSame(0, $code);
-        self::assertStringContainsString('Ran 4 migration(s).', $output);
+        self::assertStringContainsString('Ran 5 migration(s).', $output);
         self::assertFileExists($this->root.'/database/database.sqlite');
 
         $tables = app()->db()->connection()->tables();
@@ -68,6 +68,7 @@ final class DatabaseCliTest extends TestCase
         self::assertContains('cache', $tables);
         self::assertContains('password_reset_tokens', $tables);
         self::assertContains('email_verification_tokens', $tables);
+        self::assertContains('notifications', $tables);
         self::assertContains('migrations', $tables);
 
         [$code, $output] = $this->runCli(['db:seed']);

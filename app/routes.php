@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Laravel\Brainfuck\Bf;
 use Laravel\Brainfuck\Builder;
 use Laravel\Brainfuck\Auth\Passwords\PasswordBroker;
+use Laravel\Brainfuck\Auth\Social\SocialAuthenticationException;
 use Laravel\Brainfuck\Console\Application;
 use Laravel\Brainfuck\Http\Middleware\Authenticate;
 use Laravel\Brainfuck\Http\Middleware\RedirectIfAuthenticated;
@@ -21,6 +22,7 @@ use Laravel\Brainfuck\Support\Facades\Auth;
 use Laravel\Brainfuck\Support\Facades\EmailVerification;
 use Laravel\Brainfuck\Support\Facades\Hash;
 use Laravel\Brainfuck\Support\Facades\Password;
+use Laravel\Brainfuck\Support\Facades\Social;
 use App\Models\Post;
 use App\Models\User;
 
@@ -268,7 +270,7 @@ HTML, [
     ]));
 });
 
-$authLayout = static function (string $heading, string $content) use ($template): Response {
+$authLayout = static function (string $heading, string $content, int $status = 200) use ($template): Response {
     return Response::html($template->render(<<<'HTML'
 <!doctype html>
 <html lang="en">
@@ -313,7 +315,7 @@ $authLayout = static function (string $heading, string $content) use ($template)
 HTML, [
         'heading' => $heading,
         'content' => $content,
-    ]));
+    ]), $status);
 };
 
 $errorsBlock = static function (Request $request): string {
@@ -363,7 +365,7 @@ $statusBlock = static function (Request $request): string {
     return '<div class="notice">'.htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</div>';
 };
 
-$router->get('/login', function (Request $request) use ($template, $authLayout, $errorsBlock, $oldString): Response {
+$router->get('/login', function (Request $request) use ($template, $authLayout, $errorsBlock, $oldString, $statusBlock): Response {
     $content = $template->render(<<<'HTML'
 <p class="lede">Sign in to prove you are a person with a tape. Demo account: <strong>demo@example.com</strong> / <strong>password</strong>.</p>
 {!! errors !!}
@@ -378,11 +380,14 @@ $router->get('/login', function (Request $request) use ($template, $authLayout, 
     <label class="check"><input type="checkbox" name="remember" value="1"> Remember this tape</label>
     <button type="submit">Sign in</button>
 </form>
-<p class="alt">No account? <a href="/register">Register</a> · <a href="/">Home</a></p>
+{!! status !!}
+<p class="alt">No account? <a href="/register">Register</a> · <a href="/forgot-password">Forgot password</a> · <a href="/">Home</a></p>
+<p class="alt">Or sign in with <a href="/auth/github/redirect">GitHub</a> · <a href="/auth/google/redirect">Google</a></p>
 HTML, [
         'csrf' => $request->session()->token(),
         'email' => $oldString($request, 'email'),
         'errors' => $errorsBlock($request),
+        'status' => $statusBlock($request),
     ]);
 
     return $authLayout('Sign in', $content);
@@ -680,6 +685,90 @@ HTML, [
 
     return $authLayout('Dashboard', $content);
 })->middleware([Authenticate::class]);
+
+$router->get('/auth/{provider}/redirect', function (string $provider, Request $request) use ($template, $authLayout): Response {
+    try {
+        $driver = Social::driver($provider);
+        $state = bin2hex(random_bytes(16));
+
+        $request->session()->put('oauth.state', $state);
+        $request->session()->put('oauth.provider', $provider);
+
+        return Response::redirect($driver->redirectUrl($state));
+    } catch (SocialAuthenticationException|\InvalidArgumentException $exception) {
+        $content = $template->render(<<<'HTML'
+<p class="lede">{{ message }}</p>
+<p class="alt"><a href="/login">Back to sign in</a> · <a href="/">Home</a></p>
+HTML, ['message' => $exception->getMessage()]);
+
+        return $authLayout('Social login unavailable', $content, 503);
+    }
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->get('/auth/{provider}/callback', function (string $provider, Request $request) use ($template, $authLayout): Response {
+    $failure = static function (string $message) use ($template, $authLayout): Response {
+        $content = $template->render(<<<'HTML'
+<p class="lede">{{ message }}</p>
+<p class="alt"><a href="/login">Back to sign in</a> · <a href="/">Home</a></p>
+HTML, ['message' => $message]);
+
+        return $authLayout('Social login failed', $content, 400);
+    };
+
+    $state = $request->query('state');
+    $expectedState = $request->session()->pull('oauth.state');
+    $expectedProvider = $request->session()->pull('oauth.provider');
+
+    if (! is_string($state) || ! is_string($expectedState) || ! hash_equals($expectedState, $state)) {
+        return $failure('The social login state did not match. Start again from the sign-in page.');
+    }
+
+    if ($expectedProvider !== $provider) {
+        return $failure('The social login provider did not match the redirect.');
+    }
+
+    $error = $request->query('error_description') ?? $request->query('error');
+
+    if (is_string($error) && $error !== '') {
+        return $failure('The provider refused the sign-in: '.$error);
+    }
+
+    $code = $request->query('code');
+
+    if (! is_string($code) || $code === '') {
+        return $failure('The provider did not return an authorization code.');
+    }
+
+    try {
+        $driver = Social::driver($provider);
+        $social = $driver->userFromCode($code);
+    } catch (SocialAuthenticationException|\InvalidArgumentException $exception) {
+        return $failure('Social authentication failed: '.$exception->getMessage());
+    }
+
+    if ($social->email === '') {
+        return $failure('The provider did not share an email address.');
+    }
+
+    $user = User::query()->where('email', $social->email)->first();
+
+    if (! $user instanceof User) {
+        $user = User::create([
+            'name' => $social->name !== '' ? $social->name : $social->nickname,
+            'email' => $social->email,
+            'password' => Hash::make(bin2hex(random_bytes(32))),
+        ]);
+    }
+
+    if (! $user->hasVerifiedEmail()) {
+        $user->markEmailAsVerified();
+    }
+
+    Auth::login($user);
+    $request->session()->flash('status', 'Signed in with '.$driver->name().'.');
+
+    return Response::redirect('/dashboard');
+})->middleware([RedirectIfAuthenticated::class]);
 
 $router->fallback(function () use ($template): Response {
     return Response::html($template->render(<<<'HTML'

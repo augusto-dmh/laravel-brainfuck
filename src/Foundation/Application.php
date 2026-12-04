@@ -8,6 +8,7 @@ use Laravel\Brainfuck\Config\Repository;
 use Laravel\Brainfuck\Auth\Access\Gate;
 use Laravel\Brainfuck\Auth\AuthManager;
 use Laravel\Brainfuck\Auth\Passwords\PasswordBrokerManager;
+use Laravel\Brainfuck\Auth\Social\SocialManager;
 use Laravel\Brainfuck\Auth\Verification\EmailVerificationManager;
 use Laravel\Brainfuck\Cache\CacheManager;
 use Laravel\Brainfuck\Database\Connection;
@@ -15,8 +16,12 @@ use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Database\Schema\Builder as SchemaBuilder;
 use Laravel\Brainfuck\Filesystem\FilesystemManager;
 use Laravel\Brainfuck\Hashing\Hasher;
+use Laravel\Brainfuck\Http\Client\Client as HttpClient;
+use Laravel\Brainfuck\Http\Client\StreamTransport;
 use Laravel\Brainfuck\Http\CookieJar;
+use Laravel\Brainfuck\Http\UrlSigner;
 use Laravel\Brainfuck\Mail\MailManager;
+use Laravel\Brainfuck\Notifications\NotificationSender;
 use Laravel\Brainfuck\Session\FileHandler;
 use Laravel\Brainfuck\Session\Handler;
 use Laravel\Brainfuck\Session\Manager as SessionManager;
@@ -193,6 +198,34 @@ final class Application
         $this->container->singleton(CacheManager::class, fn (): CacheManager => new CacheManager($this));
         $this->container->singleton(FilesystemManager::class, fn (): FilesystemManager => new FilesystemManager($this));
         $this->container->singleton(MailManager::class, fn (): MailManager => new MailManager($this));
+        $this->container->singleton(NotificationSender::class, function (): NotificationSender {
+            $mail = $this->make(MailManager::class);
+
+            if (! $mail instanceof MailManager) {
+                throw new RuntimeException('The mail manager could not be resolved.');
+            }
+
+            return new NotificationSender($mail);
+        });
+        $this->container->singleton(UrlSigner::class, function (): UrlSigner {
+            $key = $this->config->get('app.key', '');
+
+            return new UrlSigner(is_string($key) ? $key : '');
+        });
+        $this->container->singleton(HttpClient::class, function (): HttpClient {
+            $timeout = $this->config->get('http.timeout', 30);
+
+            return new HttpClient(new StreamTransport(is_int($timeout) ? $timeout : 30));
+        });
+        $this->container->singleton(SocialManager::class, function (): SocialManager {
+            $http = $this->make(HttpClient::class);
+
+            if (! $http instanceof HttpClient) {
+                throw new RuntimeException('The HTTP client could not be resolved.');
+            }
+
+            return new SocialManager($http);
+        });
 
         Facade::setApplication($this);
     }

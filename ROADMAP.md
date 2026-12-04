@@ -17,7 +17,7 @@ handlers and jobs.
 | 0 | HTTP framework, parser, interpreter, compiler, Blade, CLI, demo | **Done** (`v0.1`, 170 tests) |
 | 1 | Container, config, env, facades, database, query builder, schema, migrations, models, relations, seeders | **Done** (`v0.2`, 240 tests) |
 | 2 | Sessions, cookies, CSRF, validation, authentication, authorization | **Done** (`v0.3`, 301 tests) |
-| 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, social login | Planned |
+| 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, signed URLs, HTTP client, social login | **Done** (`v0.4`, 411 tests) |
 | 4 | Queues, failed jobs, durable workflows, scheduling | Planned |
 | 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | Planned |
 | 6 | Testing kit, generators, docs site, demo blog, CI, packaging | Planned |
@@ -95,12 +95,21 @@ support both.
 
 ## Phase 3 — Cache, storage, mail
 
-- Cache repository: array, file, database drivers; remember/forever/increment.
-- Filesystem: local driver, uploads, MIME checks, public disk, signed URLs.
-- Mail: log, file and SMTP transports; Mailable objects; Brainfuck-rendered mail views.
+- Cache repository: array, file and database drivers; remember, forever,
+  increment, pull and prefixed repositories.
+- Filesystem: local disks, path-traversal protection, uploads, MIME checks and
+  signed URLs with expiry.
+- Mail: log, array and real SMTP transports; Mailable objects; MIME rendering.
 - Password reset tokens and email verification built on the mail transports.
-- Social login drivers behind a contract (Google, GitHub, Microsoft) with a fake driver for tests.
-- Notifications: mail and database channels, queued notifications.
+- Notifications: mail and database channels, `Notifiable` models and read state.
+- Social login drivers for GitHub and Google behind an OAuth provider contract;
+  custom providers can be registered at runtime.
+- HTTP client with all verbs, JSON/form bodies, auth, timeouts, redirects,
+  retries, and response helpers.
+
+**Delivered.** The gate is green: 411 tests, PHPStan level 8 clean, and the
+HTTP, CLI, serve, auth and HTTP-client smoke tests pass. Queued notifications
+are intentionally deferred to Phase 4, where the queue exists.
 
 ## Phase 4 — Queues, workflows, scheduling
 

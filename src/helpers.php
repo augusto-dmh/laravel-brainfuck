@@ -6,6 +6,7 @@ use Laravel\Brainfuck\Cache\CacheManager;
 use Laravel\Brainfuck\Config\Repository;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Foundation\Application;
+use Laravel\Brainfuck\Http\Client\Client;
 use Laravel\Brainfuck\Support\Env;
 
 if (! function_exists('app')) {
@@ -76,6 +77,22 @@ if (! function_exists('cache')) {
         }
 
         return $key === null ? $manager : $manager->store()->get($key, $default);
+    }
+}
+
+if (! function_exists('http')) {
+    /**
+     * Resolve the HTTP client.
+     */
+    function http(): Client
+    {
+        $client = app(Client::class);
+
+        if (! $client instanceof Client) {
+            throw new RuntimeException('The HTTP client could not be resolved.');
+        }
+
+        return $client;
     }
 }
 
