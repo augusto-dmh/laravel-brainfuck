@@ -167,6 +167,10 @@ final class DemoBlogTest extends TestCase
             ->assertRedirect('/blog/'.$this->post->getKey());
 
         $this->assertDatabaseCount('comments', 1);
+
+        $this->get('/blog/'.$this->post->getKey())
+            ->assertOk()
+            ->assertSee('The body field is required.');
     }
 
     public function testAnAuthorDeletesTheirOwnComment(): void

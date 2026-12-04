@@ -117,8 +117,9 @@ final class Router
         $request->setAttribute('router.matched', $this->matchesRoute($requestMethod, $path));
 
         $core = function (Request $request) use ($requestMethod, $path): Response {
-            $candidates = [];
-            $allowedMethods = [];
+            try {
+                $candidates = [];
+                $allowedMethods = [];
 
             foreach ($this->routes as $route) {
                 $params = $route->matchPath($path);
@@ -185,16 +186,17 @@ final class Router
                 return $this->runHandler($this->fallbackHandler, $request, []);
             }
 
-            return Response::notFound();
+                return Response::notFound();
+            } catch (ValidationException $exception) {
+                // Render inside the middleware pipeline so StartSession saves
+                // the flashed errors before the redirect leaves the kernel.
+                return $exception->render($request);
+            } catch (AuthorizationException $exception) {
+                return $exception->render($request);
+            }
         };
 
-        try {
-            return $this->runPipeline($this->globalMiddleware, $request, $core);
-        } catch (ValidationException $exception) {
-            return $exception->render($request);
-        } catch (AuthorizationException $exception) {
-            return $exception->render($request);
-        }
+        return $this->runPipeline($this->globalMiddleware, $request, $core);
     }
 
     /**

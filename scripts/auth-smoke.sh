@@ -9,6 +9,9 @@ COOKIES="$(mktemp)"
 RESET_COOKIES="$(mktemp)"
 LOGIN_PAGE="$(mktemp)"
 DASHBOARD="$(mktemp)"
+COMMENT_PAGE="$(mktemp)"
+AUTHOR_COOKIES="$(mktemp)"
+PNG="$(mktemp --suffix=.png)"
 MAIL_LOG="storage/logs/mail.log"
 
 cleanup() {
@@ -16,7 +19,7 @@ cleanup() {
         kill -- "-${SERVER_PID}" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    rm -f "$LOG" "$COOKIES" "$RESET_COOKIES" "$LOGIN_PAGE" "$DASHBOARD"
+    rm -f "$LOG" "$COOKIES" "$RESET_COOKIES" "$LOGIN_PAGE" "$DASHBOARD" "$COMMENT_PAGE" "$AUTHOR_COOKIES" "$PNG"
 }
 trap cleanup EXIT
 
@@ -126,4 +129,86 @@ status="$(curl -s -o "$DASHBOARD" -b "$RESET_COOKIES" -w '%{http_code}' "${base}
 [[ "$status" == "200" ]] || { echo "FAIL: /dashboard after the password reset returned ${status}" >&2; exit 1; }
 grep -qF "$email" "$DASHBOARD" || { echo "FAIL: the reset account could not sign in" >&2; exit 1; }
 
-echo "auth smoke test passed on port ${PORT}."
+# --- Demo blog: comments, authorization and uploads --------------------------
+
+status="$(curl -s -o "$COMMENT_PAGE" -b "$RESET_COOKIES" -w '%{http_code}' "${base}/blog/1")"
+[[ "$status" == "200" ]] || { echo "FAIL: /blog/1 returned ${status}" >&2; exit 1; }
+grep -qF "Post comment" "$COMMENT_PAGE" || { echo "FAIL: the post page has no comment form for a signed-in user" >&2; exit 1; }
+
+token="$(grep -o 'name="_token" value="[a-f0-9]*"' "$COMMENT_PAGE" | head -1 | sed 's/.*value="//;s/"$//')"
+comment="Smoke comment $(date +%s)"
+
+status="$(curl -s -o /dev/null -b "$RESET_COOKIES" -w '%{http_code}' -X POST "${base}/blog/1/comments" \
+    --data-urlencode 'body=no token here')"
+[[ "$status" == "419" ]] || { echo "FAIL: a comment without a CSRF token returned ${status}" >&2; exit 1; }
+
+status="$(curl -s -o /dev/null -b "$RESET_COOKIES" -c "$RESET_COOKIES" -w '%{http_code}' -X POST "${base}/blog/1/comments" \
+    -H "Referer: ${base}/blog/1" \
+    --data-urlencode "_token=${token}" \
+    --data-urlencode "body=${comment}")"
+[[ "$status" == "302" ]] || { echo "FAIL: posting a comment returned ${status}" >&2; exit 1; }
+
+status="$(curl -s -o "$COMMENT_PAGE" -b "$RESET_COOKIES" -w '%{http_code}' "${base}/blog/1")"
+[[ "$status" == "200" ]] || { echo "FAIL: /blog/1 after commenting returned ${status}" >&2; exit 1; }
+grep -qF "$comment" "$COMMENT_PAGE" || { echo "FAIL: the new comment was not rendered" >&2; exit 1; }
+grep -qF "Subject: New comment on" "$MAIL_LOG" \
+    || { echo "FAIL: the author notification was not mailed" >&2; exit 1; }
+grep -qF "$comment" "$MAIL_LOG" \
+    || { echo "FAIL: the notification mail does not carry the comment" >&2; exit 1; }
+
+base64 --decode >"$PNG" <<'PNGEOF'
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3oAAAAAElFTkSuQmCC
+PNGEOF
+
+status="$(curl -s -o /dev/null -b "$RESET_COOKIES" -w '%{http_code}' -X POST "${base}/blog/1/image" \
+    -F "_token=${token}" \
+    -F "image=@${PNG};type=image/png")"
+[[ "$status" == "403" ]] || { echo "FAIL: a non-author image upload returned ${status}" >&2; exit 1; }
+
+comment_id="$(grep -o 'action="/comments/[0-9]*"' "$COMMENT_PAGE" | head -1 | grep -o '[0-9]*')"
+[[ -n "$comment_id" ]] || { echo "FAIL: the comment page has no delete form for its author" >&2; exit 1; }
+
+status="$(curl -s -o /dev/null -b "$RESET_COOKIES" -w '%{http_code}' -X DELETE "${base}/comments/${comment_id}" \
+    -H "X-CSRF-TOKEN: ${token}")"
+[[ "$status" == "302" ]] || { echo "FAIL: deleting an own comment returned ${status}" >&2; exit 1; }
+
+curl -s -o "$COMMENT_PAGE" -b "$RESET_COOKIES" "${base}/blog/1"
+if grep -qF "$comment" "$COMMENT_PAGE"; then
+    echo "FAIL: the deleted comment is still rendered" >&2
+    exit 1
+fi
+
+status="$(curl -s -o /dev/null -b "$RESET_COOKIES" -w '%{http_code}' -X POST "${base}/blog/1/comments" \
+    -H "Referer: ${base}/blog/1" \
+    --data-urlencode "_token=${token}" \
+    --data-urlencode 'body=')"
+[[ "$status" == "302" ]] || { echo "FAIL: an empty comment returned ${status}" >&2; exit 1; }
+
+curl -s -o "$COMMENT_PAGE" -b "$RESET_COOKIES" "${base}/blog/1"
+grep -qF "The body field is required." "$COMMENT_PAGE" \
+    || { echo "FAIL: comment validation errors were not flashed back" >&2; exit 1; }
+
+curl -s -o "$LOGIN_PAGE" -c "$AUTHOR_COOKIES" "${base}/login"
+token="$(grep -o 'name="_token" value="[a-f0-9]*"' "$LOGIN_PAGE" | head -1 | sed 's/.*value="//;s/"$//')"
+status="$(curl -s -o /dev/null -b "$AUTHOR_COOKIES" -c "$AUTHOR_COOKIES" -w '%{http_code}' -X POST "${base}/login" \
+    --data-urlencode "_token=${token}" \
+    --data-urlencode 'email=demo@example.com' \
+    --data-urlencode 'password=password')"
+[[ "$status" == "302" ]] || { echo "FAIL: the demo author could not sign in (${status})" >&2; exit 1; }
+
+status="$(curl -s -o "$COMMENT_PAGE" -b "$AUTHOR_COOKIES" -w '%{http_code}' "${base}/blog/1")"
+[[ "$status" == "200" ]] || { echo "FAIL: /blog/1 as the author returned ${status}" >&2; exit 1; }
+grep -qF "Upload image" "$COMMENT_PAGE" || { echo "FAIL: the author has no upload form" >&2; exit 1; }
+token="$(grep -o 'name="_token" value="[a-f0-9]*"' "$COMMENT_PAGE" | head -1 | sed 's/.*value="//;s/"$//')"
+
+status="$(curl -s -o /dev/null -b "$AUTHOR_COOKIES" -c "$AUTHOR_COOKIES" -w '%{http_code}' -X POST "${base}/blog/1/image" \
+    -F "_token=${token}" \
+    -F "image=@${PNG};type=image/png")"
+[[ "$status" == "302" ]] || { echo "FAIL: the author image upload returned ${status}" >&2; exit 1; }
+
+curl -s -o "$COMMENT_PAGE" -b "$AUTHOR_COOKIES" "${base}/blog/1"
+uploaded="$(grep -o '/storage/posts/1/[A-Za-z0-9._-]*' "$COMMENT_PAGE" | head -1)"
+[[ -n "$uploaded" ]] || { echo "FAIL: the uploaded image is not rendered" >&2; exit 1; }
+[[ -f "public${uploaded}" ]] || { echo "FAIL: the uploaded file does not exist at public${uploaded}" >&2; exit 1; }
+
+echo "auth smoke test passed on port ${PORT}, including blog comments and image upload."

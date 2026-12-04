@@ -94,6 +94,7 @@ final class RequestUploadTest extends TestCase
     public function testFromGlobalsNormalizesFlatAndNestedUploads(): void
     {
         $oldFiles = $_FILES;
+        $oldPost = $_POST;
         $oldServer = $_SERVER;
         $oldGet = $_GET;
         $oldCookie = $_COOKIE;
@@ -122,6 +123,7 @@ final class RequestUploadTest extends TestCase
                     'type' => ['text/plain', 'text/plain'],
                 ],
             ];
+            $_POST = ['_token' => 'csrf-token', 'note' => 'hello'];
             $_SERVER = ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/upload'];
             $_GET = [];
             $_COOKIE = [];
@@ -132,8 +134,11 @@ final class RequestUploadTest extends TestCase
             self::assertTrue($request->hasFile('gallery.0'));
             self::assertIsArray($request->files()['gallery'] ?? null);
             self::assertCount(2, $request->files()['gallery'] ?? []);
+            self::assertSame('csrf-token', $request->input('_token'));
+            self::assertSame('hello', $request->input('note'));
         } finally {
             $_FILES = $oldFiles;
+            $_POST = $oldPost;
             $_SERVER = $oldServer;
             $_GET = $oldGet;
             $_COOKIE = $oldCookie;

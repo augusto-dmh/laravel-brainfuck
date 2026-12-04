@@ -301,6 +301,16 @@ HTML, [
         ? '<div class="notice">'.htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</div>'
         : '';
 
+    $errorMessages = [];
+
+    foreach ($session?->errors() ?? [] as $list) {
+        foreach ($list as $message) {
+            $errorMessages[] = '<p>'.htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+        }
+    }
+
+    $errors = $errorMessages === [] ? '' : '<div class="errors">'.implode('', $errorMessages).'</div>';
+
     return Response::html($template->render(<<<'HTML'
 <!doctype html>
 <html lang="en">
@@ -318,6 +328,8 @@ HTML, [
         .meta { color: var(--muted); font-size: 13px; margin: 0 0 32px; }
         .cover { display: block; width: 100%; border-radius: 14px; border: 1px solid var(--line); margin: 0 0 24px; }
         .notice { border: 1px solid #1f5135; background: #0c1f15; color: #7ee2a8; border-radius: 9px; padding: 10px 14px; margin: 0 0 20px; font-size: 14px; }
+        .errors { border: 1px solid #64211d; background: #1f0d0c; color: #ff8d84; border-radius: 9px; padding: 10px 14px; margin: 0 0 20px; font-size: 14px; }
+        .errors p { margin: 0; }
         .body { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 24px 26px; white-space: pre-line; }
         h2 { margin: 40px 0 14px; font-size: 1.1rem; color: var(--muted); text-transform: uppercase; letter-spacing: .14em; }
         .comment { border-left: 3px solid var(--red); padding: 4px 0 4px 18px; margin: 0 0 18px; }
@@ -338,6 +350,7 @@ HTML, [
 <main>
     <h1>{{ title }}</h1>
     <p class="meta">{{ date }}</p>
+    {!! errors !!}
     {!! notice !!}
     {!! cover !!}
     <div class="body">{{ body }}</div>
@@ -358,6 +371,7 @@ HTML, [
         'upload_form' => $uploadForm,
         'cover' => $cover,
         'notice' => $notice,
+        'errors' => $errors,
     ]));
 });
 

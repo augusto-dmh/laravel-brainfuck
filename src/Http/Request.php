@@ -117,6 +117,17 @@ final class Request
             $body = '';
         }
 
+        // PHP consumes a multipart body before userland code runs, so the
+        // fields land in $_POST and php://input stays empty. Re-encode them so
+        // form fields (including the CSRF token) travel with the upload.
+        if ($body === '' && $_POST !== []) {
+            $encoded = http_build_query($_POST);
+
+            if ($encoded !== '') {
+                $body = $encoded;
+            }
+        }
+
         [$normalizedHeaders, $headerLookup] = self::normalizeHeaders($headers);
         $queryLookup = self::normalizeLookup($query);
         $files = self::normalizeUploadedFiles($_FILES);

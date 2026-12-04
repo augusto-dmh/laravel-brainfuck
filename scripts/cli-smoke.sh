@@ -17,4 +17,12 @@ wc -c <"$compiled"
 php artisan bf:run "$compiled"
 php artisan bf:route:list | head -n 5
 
+php artisan migrate --seed >/dev/null
+digest="$(php artisan blog:digest)"
+echo "$digest"
+case "$digest" in
+    Digested*|No\ posts*) ;;
+    *) echo "FAIL: blog:digest returned unexpected output: ${digest}" >&2; exit 1 ;;
+esac
+
 echo "CLI smoke test passed."
