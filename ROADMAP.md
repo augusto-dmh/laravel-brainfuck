@@ -20,7 +20,7 @@ handlers and jobs.
 | 3 | Cache, filesystem/storage, uploads, mail, notifications, password reset email, email verification, signed URLs, HTTP client, social login | **Done** (`v0.4`, 411 tests) |
 | 4 | Queues, failed jobs, durable workflows, scheduling | **Done** (`v0.5`, 471 tests) |
 | 5 | Events, listeners, broadcasting/SSE, Inertia-style page responses, pagination | **Done** (`v0.6`, 494 tests) |
-| 6 | Testing kit, generators, docs site, demo blog, CI, packaging | **In progress** (testing kit, factories, generators, `db:show`, `bf:repl` and CI done; 498 tests) |
+| 6 | Testing kit, generators, docs, demo blog, CI, packaging | **Done** (`v1.0`, 517 tests) |
 
 ## Phase 1 — Foundation and data
 
@@ -161,6 +161,33 @@ smoke scripts green.
 - Demo blog: users, posts, comments, auth, policies, image upload, queued notification, scheduled digest, live comments.
 - GitHub Actions: PHP 8.2/8.3, PHPUnit, PHPStan, smoke tests.
 - Packagist-ready packaging.
+
+**Delivered.** `v1.0`. `Testing\TestCase` and `TestResponse` boot a throwaway
+application, dispatch every verb, assert bodies/status/headers/redirects/JSON,
+run the real migrations and query the database; `actingAs()`, `csrfToken()` and
+`postFiles()` cover authenticated and multipart flows, and session cookies
+survive between requests. `Database\Factory` plus `UserFactory`,
+`PostFactory` and `CommentFactory` build models. Generators cover
+`make:controller`, `make:middleware`, `make:job`, `make:policy`, `make:test`,
+`make:factory` and `make:seeder`, next to `make:migration` and `make:model`.
+`db:show` and `bf:repl` round out the CLI.
+
+The demo blog is real: comments are posted behind auth and CSRF with
+validation, owned comments can be deleted through `CommentPolicy`, a queued
+`CommentPosted` notification reaches the author on the mail and database
+channels, posts accept a validated image upload through the public disk, and
+`blog:digest` mails the last week of posts from `app/schedule.php` daily.
+Application commands are registered in `app/commands.php`, an extension point
+the console kernel dispatches after its built-ins.
+
+The documentation lives in `docs/` (installation, routing, views, database,
+auth, queues, workflows, broadcasting, testing) and `README.md` follows the
+Laravel Go and Laravel Rust layout. Composer metadata is complete for
+Packagist, and CI runs PHP 8.2/8.3, `composer check` and the smoke scripts.
+
+Gate result: `517 tests, 2938 assertions`, PHPStan level 8 clean, and all seven
+smoke scripts green (`smoke`, `auth-smoke`, `cli-smoke`, `serve-smoke`,
+`http-client-smoke`, `queue-smoke`, `phase5-smoke`).
 
 ## Definition of done per phase
 

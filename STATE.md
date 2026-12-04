@@ -1,14 +1,17 @@
 # STATE
 
-**Current phase:** 6 — Developer experience, testing, docs and the demo (in progress)
-**Last gate:** 498 tests, 2790 assertions, PHPStan level 8 clean, phase 4 and
-phase 5 smoke scripts green.
+**Current phase:** 6 — Developer experience, testing, docs and the demo (**complete**)
+**Release:** `v1.0.0`
+**Last gate:** 517 tests, 2938 assertions, PHPStan level 8 clean, all seven smoke
+scripts green.
 
 ## Session constraint (owner)
 
 Sessions and subagents must run on a zero-cost model. The catalog lists
-`opencode-go/glm-5.4` and `opencode-go/minimax-m4` as billed. Used:
-`opencode/deepseek-v4.1-flash-free`.
+`opencode-go/glm-5.4`, `opencode-go/minimax-m4` and
+`opencode-go/deepseek-v4.1-flash` as billed. Used for this phase:
+`opencode/deepseek-v4.1-flash-free` is the required model; if a thread starts on
+a billed model it must be switched back before doing work.
 
 ## Completed
 
@@ -20,35 +23,48 @@ Sessions and subagents must run on a zero-cost model. The catalog lists
 | 3 | Cache, storage, mail, notifications, reset/verification, signed URLs, HTTP client, social login | v0.4, 411 tests |
 | 4 | Queues, failed jobs, queued notifications, workflows, scheduler | v0.5, 471 tests |
 | 5 | Events, queued listeners, SSE broadcasting, pages, fragments, pagination | v0.6, 494 tests |
-| 6 (part) | Testing kit, factories, generators, `db:show`, `bf:repl`, CI | 498 tests |
+| 6 | Testing kit, factories, generators, demo blog, docs, CI, packaging | v1.0, 517 tests |
 
-## Phase 6 delivered so far
+## Phase 6 delivered
 
 - `src/Testing/TestCase.php` boots a throwaway app (SQLite, array cache, sync
   queue), supports `defineConfig()`, `routes()`, `migrate()`, all verbs,
-  `postJson()` and database assertions.
+  `postJson()`, `postFiles()`, `actingAs()`, `csrfToken()` and database
+  assertions; session cookies persist between requests.
 - `src/Testing/TestResponse.php` asserts status, body, headers, redirects and
   JSON paths.
 - `src/Database/Factory.php` with `new()`, `count()`, `state()`, `make()`,
-  `create()` and `createMany()`.
+  `create()` and `createMany()`, plus `UserFactory`, `PostFactory` and
+  `CommentFactory` in `database/factories`.
 - Generators: `make:controller`, `make:middleware`, `make:job`, `make:policy`,
   `make:test`, `make:factory`, `make:seeder`; they refuse to overwrite and every
   generated file is syntax-checked by the suite.
 - `db:show` (tables and row counts), `bf:repl` (line-based, testable through
-  `Console\Repl` with streams).
+  `Console\Repl` with streams), and `app/commands.php` for application commands.
+- Demo blog: `POST /blog/{id}/comments` behind auth and CSRF with validation,
+  `CommentPolicy` and `DELETE /comments/{id}`, a validated image upload through
+  the public disk (`POST /blog/{id}/image`), and a queued `CommentPosted`
+  notification (mail + database) to the post author.
+- `blog:digest` mails the last week of posts; it is registered daily in
+  `app/schedule.php` with an overlap lock.
+- Multipart requests carry `$_POST` form fields into the request body, so the
+  CSRF token survives a real browser upload. Validation and authorization
+  exceptions render inside the middleware pipeline, so flashed errors reach the
+  next request.
+- Docs under `docs/` (installation, routing, views, database, auth, queues,
+  workflows, broadcasting, testing) with `docs/README.md` as the index; the
+  root README follows the Laravel Go/Laravel Rust layout.
 - `.github/workflows/ci.yml`: PHP 8.2 and 8.3, `composer check` and the smoke
-  scripts.
-- README sections for the testing kit, factories and generators.
+  scripts. Composer metadata is complete for Packagist.
 
-## Phase 6 remaining (next actions)
+## Next release candidates
 
-1. Demo blog: `POST /blog/{id}/comments` behind auth and CSRF with a
-   `CommentPolicy`, an image upload for posts, a queued comment notification to
-   the post author and a `blog:digest` command scheduled in `app/schedule.php`.
-2. Docs: focused pages under `docs/` (installation, routing, views, database,
-   auth, queues, workflows, broadcasting, testing) and a docs index.
-3. Packaging: a final pass over `composer.json` metadata and a README badge.
-4. Run the full gate and all smoke scripts, then commit and tag `v1.0`.
+Nothing is required for `v1.0`. Natural follow-ups, if the project continues:
+
+1. A `key:generate` command and an encrypted session cookie driver.
+2. A docs build (static site) and a hosted demo.
+3. PostgreSQL/MySQL CI matrix for the full suite, not only SQLite.
+4. More social providers, plus an OAuth state store backed by the cache.
 
 ## Operational notes
 
@@ -60,7 +76,12 @@ Sessions and subagents must run on a zero-cost model. The catalog lists
 - `schedule:work` accepts `--max-cycles` and `--interval` for tests.
 - Overlap locks are `flock()` files under `storage/framework/locks`; job ids are
   UUIDv7 with 12 sequence bits so `ORDER BY id` is FIFO.
-- `composer check` takes about a minute (PHPUnit ~30 s, PHPStan ~60 s).
+- `composer check` takes about a minute (PHPUnit ~20 s, PHPStan ~60 s).
+- Uploaded images live under `public/storage`, which is gitignored except for
+  `.gitkeep`; the `public` disk serves them at `/storage/...`.
+- `scripts/auth-smoke.sh` mutates the demo database (adds smoke users, comments
+  and a cover image). Run `php artisan migrate:fresh --seed` before a clean
+  demo or before the full smoke sweep.
 
 ## Phase 4/5 decisions worth keeping
 

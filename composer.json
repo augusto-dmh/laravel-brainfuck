@@ -6,9 +6,21 @@
     "keywords": [
         "brainfuck",
         "framework",
+        "full-stack",
         "laravel",
         "web"
     ],
+    "homepage": "https://github.com/laravel/brainfuck",
+    "authors": [
+        {
+            "name": "Laravel Brainfuck contributors"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/laravel/brainfuck/issues",
+        "source": "https://github.com/laravel/brainfuck/tree/main",
+        "docs": "https://github.com/laravel/brainfuck/blob/main/docs/README.md"
+    },
     "require": {
         "php": "^8.2"
     },
@@ -45,5 +57,16 @@
     },
     "config": {
         "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "archive": {
+        "exclude": [
+            "/.github",
+            "/database/database.sqlite",
+            "/public/storage",
+            "/scripts",
+            "/tests"
+        ]
     }
 }
