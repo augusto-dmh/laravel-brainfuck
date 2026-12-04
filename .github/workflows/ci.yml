@@ -26,6 +26,9 @@ jobs:
 
       - run: composer check
 
+      - name: Build the documentation site
+        run: php scripts/build-site.php
+
       - name: HTTP smoke
         run: bash scripts/smoke.sh
 
