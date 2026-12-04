@@ -9,15 +9,23 @@ BASE="http://${HOST}:${PORT}"
 LOG="$(mktemp)"
 BODY="$(mktemp)"
 HEADERS="$(mktemp)"
+DB_FILE="$(mktemp)"
+export DB_DATABASE="$DB_FILE"
 
 cleanup() {
     if [[ -n "${SERVER_PID:-}" ]]; then
         kill "${SERVER_PID}" 2>/dev/null || true
         wait "${SERVER_PID}" 2>/dev/null || true
     fi
-    rm -f "$LOG" "$BODY" "$HEADERS"
+    rm -f "$LOG" "$BODY" "$HEADERS" "$DB_FILE"
 }
 trap cleanup EXIT
+
+php artisan migrate --seed >"$LOG" 2>&1 || {
+    echo "FAIL: could not migrate and seed the smoke database" >&2
+    cat "$LOG" >&2
+    exit 1
+}
 
 php -S "${HOST}:${PORT}" -t public >"$LOG" 2>&1 &
 SERVER_PID=$!
@@ -47,6 +55,8 @@ assert_body "hello escapes HTML" "&lt;script&gt;" "${BASE}/hello/%3Cscript%3E"
 assert_body "hello world program" "Hello World!" "${BASE}/programs/hello"
 assert_body "health is JSON" '"instructions":8' "${BASE}/health"
 assert_body "api group works" '"message":"Hello, Augusto!"' "${BASE}/api/hello/Augusto"
+assert_body "blog lists seeded posts" "Brainfuck is a full-stack language now" "${BASE}/blog"
+assert_body "blog shows a post and its comments" "A concerned reader" "${BASE}/blog/1"
 
 status="$(curl -s -o "$BODY" -w '%{http_code}' "${BASE}/nope")"
 [[ "$status" == "404" ]] && echo "ok: 404 fallback" || { echo "FAIL: 404 returned ${status}" >&2; exit 1; }

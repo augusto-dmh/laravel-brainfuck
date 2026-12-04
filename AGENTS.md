@@ -17,6 +17,10 @@ php artisan bf:serve
 php artisan bf:route:list
 php artisan bf:run programs/hello.bf
 php artisan bf:compile programs/hello.bf --output=programs/hello.min.bf
+php artisan migrate --seed
+php artisan migrate:fresh --seed
+php artisan db:seed
+php artisan about
 ```
 
 On Windows, run PHP through WSL:
@@ -45,9 +49,15 @@ wsl -e bash -lc "cd /mnt/c/dev/laravel-brainfuck && composer check"
 | `src/Compiler.php` | IR → PHP source, optimizer |
 | `src/Builder.php` | fluent Brainfuck emitter |
 | `src/Template.php` | Brainfuck Blade |
+| `src/Support/` | container, env, string helpers, facades |
+| `src/Config/` | dot-notation configuration repository |
+| `src/Foundation/` | application bootstrap, paths, container, config |
+| `src/Database/` | connections, query builder, schema, migrations, models, relations, seeders |
 | `src/Http/` | request, response, route, router, kernel |
 | `src/Console/` | artisan-style CLI |
-| `app/` | demo application |
+| `app/` | demo application and models |
+| `config/` | application and database configuration |
+| `database/` | migrations and seeders |
 | `public/` | HTTP entrypoint |
 | `programs/` | checked-in `.bf` programs |
 | `tests/` | unit + feature suite |

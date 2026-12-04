@@ -5,4 +5,6 @@ declare(strict_types=1);
 
 require __DIR__.'/vendor/autoload.php';
 
-exit((new Laravel\Brainfuck\Console\Application())->run($argv));
+new Laravel\Brainfuck\Foundation\Application(__DIR__);
+
+exit((new Laravel\Brainfuck\Console\Application(__DIR__))->run($argv));

@@ -6,15 +6,21 @@ namespace Laravel\Brainfuck\Console;
 
 use Laravel\Brainfuck\Bf;
 use Laravel\Brainfuck\Compiler;
+use Laravel\Brainfuck\Database\DatabaseManager;
+use Laravel\Brainfuck\Database\Migrations\Migrator;
+use Laravel\Brainfuck\Database\Seeder;
+use Laravel\Brainfuck\Foundation\Application as FoundationApplication;
 use Laravel\Brainfuck\Http\Route;
 use Laravel\Brainfuck\Http\Router;
 use Laravel\Brainfuck\Machine;
 use Laravel\Brainfuck\Program;
+use Laravel\Brainfuck\Support\Str;
+use RuntimeException;
 use Throwable;
 
 final class Application
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.2.0';
 
     private readonly string $root;
 
@@ -55,6 +61,14 @@ final class Application
                 'compile' => $this->compile($args, $out, $err),
                 'serve' => $this->serve($args, $out, $err),
                 'route:list' => $this->routeList($args, $out, $err),
+                'migrate' => $this->migrate($args, $out, $err),
+                'migrate:rollback' => $this->migrateRollback($args, $out, $err),
+                'migrate:status' => $this->migrateStatus($args, $out, $err),
+                'migrate:fresh' => $this->migrateFresh($args, $out, $err),
+                'db:seed' => $this->dbSeed($args, $out, $err),
+                'make:migration' => $this->makeMigration($args, $out, $err),
+                'make:model' => $this->makeModel($args, $out, $err),
+                'about' => $this->about($args, $out, $err),
                 'hello' => $this->hello($out),
                 'version' => $this->version($out),
                 'help' => $this->help($out),
@@ -238,6 +252,320 @@ final class Application
             ];
         }
 
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function migrate(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $ran = $this->migrator()->migrate();
+
+        if ($ran === []) {
+            fwrite($out, 'Nothing to migrate. The database is already as surprised as we are.'.PHP_EOL);
+        } else {
+            foreach ($ran as $name) {
+                fwrite($out, "Migrated: {$name}".PHP_EOL);
+            }
+
+            fwrite($out, sprintf('Ran %d migration(s).%s', count($ran), PHP_EOL));
+        }
+
+        if (($flags['seed'] ?? false) === true) {
+            $this->runSeeder(null, $out);
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function migrateRollback(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $steps = $this->intFlag($flags, 'step', 1);
+        $rolledBack = $this->migrator()->rollback($steps);
+
+        if ($rolledBack === []) {
+            fwrite($out, 'Nothing to roll back. The tape is already blank.'.PHP_EOL);
+        } else {
+            foreach ($rolledBack as $name) {
+                fwrite($out, "Rolled back: {$name}".PHP_EOL);
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function migrateStatus(array $args, $out, $err): int
+    {
+        $rows = [['Migration', 'Batch', 'Status']];
+
+        foreach ($this->migrator()->status() as $migration) {
+            $rows[] = [
+                $migration['migration'],
+                $migration['ran'] ? (string) $migration['batch'] : '-',
+                $migration['ran'] ? 'Ran' : 'Pending',
+            ];
+        }
+
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function migrateFresh(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $migrator = $this->migrator();
+        $migrator->fresh();
+
+        fwrite($out, 'Dropped every table and migrated from scratch.'.PHP_EOL);
+
+        if (($flags['seed'] ?? false) === true) {
+            $this->runSeeder(null, $out);
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function dbSeed(array $args, $out, $err): int
+    {
+        [, $flags] = $this->parse($args);
+        $class = $this->stringFlag($flags, 'class', 'Database\\Seeders\\DatabaseSeeder');
+
+        $this->runSeeder($class, $out);
+
+        return 0;
+    }
+
+    /** @param  resource  $out */
+    private function runSeeder(?string $class, $out): void
+    {
+        $class ??= 'Database\\Seeders\\DatabaseSeeder';
+
+        if (! class_exists($class)) {
+            throw new \RuntimeException("Seeder [{$class}] does not exist. Run make:seeder first; oh wait.");
+        }
+
+        $seeder = new $class();
+
+        if (! $seeder instanceof Seeder) {
+            throw new \RuntimeException("Seeder [{$class}] must extend ".Seeder::class.'.');
+        }
+
+        $seeder->run();
+
+        fwrite($out, "Seeded: {$class}".PHP_EOL);
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeMigration(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:migration create_posts_table'.PHP_EOL);
+
+            return 1;
+        }
+
+        $name = Str::snake(basename($name, '.php'));
+        $directory = $this->root.'/database/migrations';
+
+        if (! is_dir($directory)) {
+            mkdir($directory, 0777, true);
+        }
+
+        $path = $directory.'/'.date('Y_m_d_His')."_{$name}.php";
+        $suffix = 1;
+
+        while (is_file($path)) {
+            $path = $directory.'/'.date('Y_m_d_His')."_{$name}_{$suffix}.php";
+            $suffix++;
+        }
+
+        $table = null;
+
+        if (preg_match('/^create_(.+)_table$/', $name, $matches) === 1) {
+            $table = $matches[1];
+        }
+
+        $contents = $this->migrationStub($table, $name);
+        file_put_contents($path, $contents);
+
+        fwrite($out, 'Created Migration: '.$path.PHP_EOL);
+
+        return 0;
+    }
+
+    private function migrationStub(?string $table, string $name): string
+    {
+        if ($table !== null) {
+            return <<<PHP
+<?php
+
+declare(strict_types=1);
+
+use Laravel\\Brainfuck\\Database\\Schema\\Blueprint;
+use Laravel\\Brainfuck\\Database\\Schema\\Builder;
+
+return new class {
+    public function up(Builder \$schema): void
+    {
+        \$schema->create('{$table}', function (Blueprint \$table): void {
+            \$table->id();
+            \$table->timestamps();
+        });
+    }
+
+    public function down(Builder \$schema): void
+    {
+        \$schema->dropIfExists('{$table}');
+    }
+};
+PHP;
+        }
+
+        return <<<PHP
+<?php
+
+declare(strict_types=1);
+
+use Laravel\\Brainfuck\\Database\\Schema\\Builder;
+
+// Change the schema for: {$name}
+return new class {
+    public function up(Builder \$schema): void
+    {
+        // Add the forward change here.
+    }
+
+    public function down(Builder \$schema): void
+    {
+        // Reverse it here.
+    }
+};
+PHP;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function makeModel(array $args, $out, $err): int
+    {
+        [$positional] = $this->parse($args);
+        $name = $positional[0] ?? null;
+
+        if ($name === null) {
+            fwrite($err, 'Usage: brainfuck make:model Post'.PHP_EOL);
+
+            return 1;
+        }
+
+        $class = Str::studly(Str::classBasename(str_replace('/', '\\', $name)));
+        $directory = $this->root.'/app/Models';
+
+        if (! is_dir($directory)) {
+            mkdir($directory, 0777, true);
+        }
+
+        $path = $directory.'/'.$class.'.php';
+
+        if (is_file($path)) {
+            fwrite($err, "Model already exists: {$path}".PHP_EOL);
+
+            return 1;
+        }
+
+        $table = Str::plural(Str::snake($class));
+        $contents = <<<PHP
+<?php
+
+declare(strict_types=1);
+
+namespace App\\Models;
+
+use Laravel\\Brainfuck\\Database\\Model;
+
+final class {$class} extends Model
+{
+    protected string \$table = '{$table}';
+}
+PHP;
+
+        file_put_contents($path, $contents);
+        fwrite($out, 'Created Model: '.$path.PHP_EOL);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  resource  $out
+     * @param  resource  $err
+     */
+    private function about(array $args, $out, $err): int
+    {
+        $application = $this->foundationApplication();
+        $connection = $this->database()->connection();
+        $default = $this->database()->getDefaultConnection();
+        $database = $application->config()->get('database.connections.'.$default.'.database');
+
+        $rows = [
+            ['Application', $application->config()->get('app.name', 'Laravel Brainfuck')],
+            ['Laravel Brainfuck', self::VERSION],
+            ['Environment', $application->environment()],
+            ['Debug', $application->isDebug() ? 'enabled' : 'disabled'],
+            ['PHP', PHP_VERSION],
+            ['Base path', $application->basePath()],
+            ['Database driver', $connection->driver()],
+            ['Database', is_string($database) ? $database : '-'],
+            ['Tables', (string) count($connection->tables())],
+        ];
+
+        $this->writeTable($rows, $out);
+
+        return 0;
+    }
+
+    /**
+     * @param  list<list<string>>  $rows
+     * @param  resource  $out
+     */
+    private function writeTable(array $rows, $out): void
+    {
         $widths = [];
 
         foreach ($rows as $row) {
@@ -255,8 +583,32 @@ final class Application
 
             fwrite($out, rtrim(implode('  ', $line)).PHP_EOL);
         }
+    }
 
-        return 0;
+    private function foundationApplication(): FoundationApplication
+    {
+        $application = FoundationApplication::instance();
+
+        if ($application === null) {
+            throw new \RuntimeException('The application has not been bootstrapped.');
+        }
+
+        return $application;
+    }
+
+    private function migrator(): Migrator
+    {
+        $application = $this->foundationApplication();
+
+        return new Migrator(
+            $this->database()->connection(),
+            $application->basePath('database/migrations'),
+        );
+    }
+
+    private function database(): DatabaseManager
+    {
+        return $this->foundationApplication()->db();
     }
 
     /** @param  resource  $out */
@@ -291,6 +643,14 @@ Commands:
   compile <file>      Optimize a program
   serve               Serve the demo application
   route:list          List application routes
+  migrate             Run pending migrations
+  migrate:rollback    Roll back the last batch
+  migrate:status      Show migration status
+  migrate:fresh       Drop all tables and migrate
+  db:seed             Run database seeders
+  make:migration      Create a migration file
+  make:model          Create a model
+  about               Show application details
   hello               A small demonstration
   version             Show the version
   help                Show this help
@@ -304,6 +664,9 @@ Options:
   --host=<host>       Server host (default: 127.0.0.1)
   --port=<port>       Server port (default: 8000)
   --docroot=<dir>     Server document root (default: public)
+  --step=<n>          Batches to roll back (default: 1)
+  --seed              Seed after migrating
+  --class=<name>      Seeder class for db:seed
 
 Every other byte is a comment. You are welcome.
 HELP

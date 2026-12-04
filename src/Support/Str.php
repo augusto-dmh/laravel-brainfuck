@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Laravel\Brainfuck\Support;
+
+/**
+ * Tiny string helpers used by model and generator conventions.
+ */
+final class Str
+{
+    public static function snake(string $value): string
+    {
+        $value = preg_replace('/(.)(?=[A-Z])/u', '$1_', $value) ?? $value;
+        $value = str_replace(['-', ' '], '_', $value);
+
+        return strtolower($value);
+    }
+
+    public static function studly(string $value): string
+    {
+        $value = str_replace(['-', '_'], ' ', $value);
+        $value = ucwords($value);
+
+        return str_replace(' ', '', $value);
+    }
+
+    public static function camel(string $value): string
+    {
+        return lcfirst(self::studly($value));
+    }
+
+    public static function plural(string $value): string
+    {
+        $lower = strtolower($value);
+
+        if (in_array($lower, ['sheep', 'fish', 'deer', 'series', 'species'], true)) {
+            return $value;
+        }
+
+        if (preg_match('/[^aeiou]y$/i', $value) === 1) {
+            return substr($value, 0, -1).'ies';
+        }
+
+        if (preg_match('/(s|x|z|ch|sh)$/i', $value) === 1) {
+            return $value.'es';
+        }
+
+        return $value.'s';
+    }
+
+    public static function classBasename(string $class): string
+    {
+        $position = strrpos($class, '\\');
+
+        return $position === false ? $class : substr($class, $position + 1);
+    }
+}

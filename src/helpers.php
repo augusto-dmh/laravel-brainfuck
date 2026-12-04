@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+use Laravel\Brainfuck\Config\Repository;
+use Laravel\Brainfuck\Database\DatabaseManager;
+use Laravel\Brainfuck\Foundation\Application;
+use Laravel\Brainfuck\Support\Env;
+
+if (! function_exists('app')) {
+    /**
+     * Resolve the application or a binding from its container.
+     */
+    function app(?string $abstract = null): mixed
+    {
+        $application = Application::instance();
+
+        if ($application === null) {
+            throw new RuntimeException('The application has not been bootstrapped.');
+        }
+
+        return $abstract === null ? $application : $application->make($abstract);
+    }
+}
+
+if (! function_exists('config')) {
+    /**
+     * Read configuration values with dot notation, or get the repository.
+     */
+    function config(?string $key = null, mixed $default = null): mixed
+    {
+        /** @var Repository $repository */
+        $repository = app('config');
+
+        return $key === null ? $repository : $repository->get($key, $default);
+    }
+}
+
+if (! function_exists('env')) {
+    /**
+     * Read an environment value, falling back to a default.
+     */
+    function env(string $key, ?string $default = null): ?string
+    {
+        return Env::get($key, $default);
+    }
+}
+
+if (! function_exists('db')) {
+    /**
+     * Resolve the database manager.
+     */
+    function db(): DatabaseManager
+    {
+        $manager = app(DatabaseManager::class);
+
+        if (! $manager instanceof DatabaseManager) {
+            throw new RuntimeException('The database manager could not be resolved.');
+        }
+
+        return $manager;
+    }
+}
+
+if (! function_exists('base_path')) {
+    /**
+     * Build a path relative to the application root.
+     */
+    function base_path(string $path = ''): string
+    {
+        /** @var Application $application */
+        $application = app();
+
+        return $application->basePath($path);
+    }
+}
+
+if (! function_exists('database_path')) {
+    /**
+     * Build a path inside the database directory.
+     */
+    function database_path(string $path = ''): string
+    {
+        return base_path('database'.($path === '' ? '' : '/'.$path));
+    }
+}
+
+if (! function_exists('storage_path')) {
+    /**
+     * Build a path inside the storage directory.
+     */
+    function storage_path(string $path = ''): string
+    {
+        return base_path('storage'.($path === '' ? '' : '/'.$path));
+    }
+}

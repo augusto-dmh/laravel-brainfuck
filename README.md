@@ -7,9 +7,10 @@ Laravel Brainfuck brings it to the only language with no dependencies, no type
 system, and no quarterly roadmap: eight instructions and a 30,000-cell tape.
 
 This is a real framework, not a landing page. Routing, middleware, request and
-response objects, HTML-escaping views, a template compiler, an ahead-of-time
-Brainfuck-to-PHP compiler, an artisan-style CLI, a development server, and a
-PHPUnit suite that proves the whole thing works.
+response objects, a service container, configuration, a PDO database layer with
+models, migrations and relations, HTML-escaping views, a template compiler, an
+ahead-of-time Brainfuck-to-PHP compiler, an artisan-style CLI, a development
+server, and a PHPUnit suite that proves the whole thing works.
 
 > The framework is PHP. The application logic is Brainfuck. Obviously.
 
@@ -17,16 +18,20 @@ PHPUnit suite that proves the whole thing works.
 
 - PHP 8.2 or newer
 - Composer
-- No extensions, no services, no database, no mercy
+- PDO SQLite (bundled with PHP); MySQL and PostgreSQL are configuration options
+- No services, no queues, no mercy
 
 ## Quick start
 
 ```bash
 composer install
+cp .env.example .env
+php artisan migrate --seed
 php artisan bf:serve
 ```
 
-Open <http://127.0.0.1:8000>.
+Open <http://127.0.0.1:8000>, then visit <http://127.0.0.1:8000/blog> for a
+SQLite-backed page rendered by a Brainfuck template.
 
 ```bash
 php artisan route:list
@@ -94,6 +99,54 @@ Static text becomes optimal `+`/`-` runs. Each placeholder becomes `,[.,]`: read
 byte, echo it, repeat until NUL. The compiled program is a normal `Program` and can
 be run anywhere.
 
+## Database and models
+
+The host provides the database the way Go and Rust runtimes do; the application
+reads it and renders it through Brainfuck.
+
+```php
+use App\Models\Post;
+
+$post = Post::create([
+    'title' => 'The tape remembers',
+    'body' => 'SQLite does too.',
+    'published_at' => date('Y-m-d H:i:s'),
+]);
+
+$recent = Post::query()
+    ->where('published_at', '<=', date('Y-m-d H:i:s'))
+    ->orderBy('id', 'desc')
+    ->limit(10)
+    ->get();
+
+echo $post->comments()->count(); // HasMany
+```
+
+- `Connection` wraps PDO for SQLite, MySQL and PostgreSQL with bound values and
+  driver-aware identifier quoting.
+- `QueryBuilder` supports selects, `where`/`orWhere`, `whereIn`, null checks,
+  ordering, limits, offsets, inserts, updates, deletes, counts and existence.
+- `Schema\Builder` and `Blueprint` create and alter tables, indexes and timestamps.
+- `Migrator` runs anonymous-class migration files in batches with rollback and
+  status.
+- `Model` provides fillable attributes, casts, timestamps, dirty tracking,
+  `find`/`create`/`save`/`update`/`delete`, and `HasMany` / `BelongsTo` relations.
+- `Seeder` runs database seeders; the demo ships with `PostSeeder`.
+
+```bash
+php artisan migrate
+php artisan migrate:rollback --step=1
+php artisan migrate:status
+php artisan migrate:fresh --seed
+php artisan db:seed
+php artisan make:migration create_posts_table
+php artisan make:model Post
+php artisan about
+```
+
+Configuration lives in `config/app.php` and `config/database.php`, with `.env`
+overrides. SQLite is the default and needs no server.
+
 ## The HTTP kernel
 
 ```php
@@ -154,6 +207,14 @@ php artisan bf:eval <code> [--input=...]
 php artisan bf:compile <file> [--output=...]
 php artisan bf:serve [--host=...] [--port=...] [--docroot=...]
 php artisan bf:route:list
+php artisan migrate [--seed]
+php artisan migrate:rollback [--step=...]
+php artisan migrate:status
+php artisan migrate:fresh [--seed]
+php artisan db:seed [--class=...]
+php artisan make:migration <name>
+php artisan make:model <name>
+php artisan about
 php artisan bf:hello
 ```
 
@@ -198,9 +259,16 @@ Response ◀──────────────────────�
 - `src/Compiler.php` — IR to PHP source
 - `src/Builder.php` — fluent emitter for generated programs
 - `src/Template.php` — Brainfuck Blade
+- `src/Support/` — container, environment, string helpers, facades
+- `src/Config/` — dot-notation configuration repository
+- `src/Foundation/Application.php` — bootstrap, paths, container, config
+- `src/Database/` — connections, query builder, schema, migrations, models,
+  relations, seeders
 - `src/Http/` — request, response, routing, kernel
 - `src/Console/Application.php` — the CLI
-- `app/` — a demo application whose landing page is rendered by Brainfuck
+- `app/` — demo application, models, and routes
+- `config/` — application and database configuration
+- `database/` — migrations and seeders
 - `programs/` — checked-in programs, including Hello World and cat
 
 ## FAQ

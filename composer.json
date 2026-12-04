@@ -18,8 +18,13 @@
     },
     "autoload": {
         "psr-4": {
-            "Laravel\\Brainfuck\\": "src/"
-        }
+            "Laravel\\Brainfuck\\": "src/",
+            "App\\": "app/",
+            "Database\\Seeders\\": "database/seeders/"
+        },
+        "files": [
+            "src/helpers.php"
+        ]
     },
     "autoload-dev": {
         "psr-4": {
