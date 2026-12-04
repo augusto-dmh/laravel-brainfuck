@@ -208,6 +208,38 @@ Gate::authorize('manage-tape');
 
 The demo's login, registration and dashboard pages are Brainfuck templates; the
 form posts are CSRF-protected and the credentials never leave the host runtime.
+Password reset and email verification are built on the mail layer:
+`Password::sendResetLink()`, `Password::reset()` and `EmailVerification::send()`
+store SHA-256 token hashes, expire them and consume them once.
+
+## Cache, storage and mail
+
+Cache stores implement `Cache\Store` and are resolved through
+`CacheManager`: in-memory `array`, atomic `file`, and `database` backed by the
+`cache` table. Repositories add prefixes, `remember`, `pull` and `add`.
+
+```php
+use Laravel\Brainfuck\Support\Facades\Cache;
+use Laravel\Brainfuck\Support\Facades\Mail;
+use Laravel\Brainfuck\Support\Facades\Storage;
+
+Cache::put('landing', $html, 60);
+$html = Cache::remember('landing', 60, fn () => renderLanding());
+
+Storage::disk('public')->put('avatars/user.png', $contents);
+$url = Storage::disk('public')->url('avatars/user.png');
+
+Mail::to('user@example.com')->send(new WelcomeEmail($user));
+```
+
+- `Cache\ArrayStore`, `FileStore`, `DatabaseStore` and `Repository`; `Cache`
+  facade and `cache()` helper.
+- `Filesystem\Filesystem` and `FilesystemManager` with local disks, atomic
+  writes, directory listings, copy/move/delete, and path-traversal rejection.
+- `Http\UploadedFile` with `file`, `image`, `mimes` and `max` validation rules.
+- `Mail\Mailer`, `Mailable`, `Message`, MIME rendering, and `array`, `log` and
+  real `smtp` transports (STARTTLS, AUTH LOGIN, dot-stuffing).
+- `Mail\Messages\ResetPassword` and `VerifyEmail` mailables used by the demo.
 
 ## The HTTP kernel
 
@@ -331,8 +363,12 @@ Response ◀──────────────────────�
 - `src/Session/` — file-backed session store and manager
 - `src/Validation/` — rule-based validator and validation exceptions
 - `src/Hashing/` — password hashing
-- `src/Auth/` — guards, user providers, gates and policies
-- `src/Http/` — request, response, routing, kernel, cookies and middleware
+- `src/Auth/` — guards, user providers, gates, policies, password brokers and
+  email verification
+- `src/Cache/` — array, file and database stores plus repositories
+- `src/Filesystem/` — local disks and path-safe file operations
+- `src/Mail/` — messages, mailables, MIME rendering and transports
+- `src/Http/` — request, response, routing, kernel, cookies, uploads and middleware
 - `src/Console/Application.php` — the CLI
 - `app/` — demo application, models, and routes
 - `config/` — application and database configuration

@@ -116,6 +116,20 @@ final class AuthManager
         return is_string($name) && $name !== '' ? $name : 'web';
     }
 
+    public function provider(?string $name = null): UserProvider
+    {
+        $name ??= $this->defaultProvider();
+
+        return $this->createProvider($name);
+    }
+
+    public function defaultProvider(): string
+    {
+        $name = $this->application->config()->get('auth.defaults.provider', 'users');
+
+        return is_string($name) && $name !== '' ? $name : 'users';
+    }
+
     private function createProvider(string $name): UserProvider
     {
         $config = $this->application->config()->get('auth.providers.'.$name);

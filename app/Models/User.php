@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use DateTimeImmutable;
 use Laravel\Brainfuck\Auth\Authenticatable;
+use Laravel\Brainfuck\Auth\CanResetPassword;
+use Laravel\Brainfuck\Auth\MustVerifyEmail;
 use Laravel\Brainfuck\Database\Model;
 use RuntimeException;
 
-final class User extends Model implements Authenticatable
+final class User extends Model implements Authenticatable, CanResetPassword, MustVerifyEmail
 {
     protected string $table = 'users';
 
@@ -66,5 +69,26 @@ final class User extends Model implements Authenticatable
     public function getRememberTokenName(): string
     {
         return 'remember_token';
+    }
+
+    public function getEmailForPasswordReset(): string
+    {
+        return (string) $this->getAttribute('email');
+    }
+
+    public function hasVerifiedEmail(): bool
+    {
+        return $this->getAttribute('email_verified_at') !== null;
+    }
+
+    public function markEmailAsVerified(): void
+    {
+        $this->setAttribute('email_verified_at', new DateTimeImmutable());
+        $this->save();
+    }
+
+    public function getEmailForVerification(): string
+    {
+        return (string) $this->getAttribute('email');
     }
 }

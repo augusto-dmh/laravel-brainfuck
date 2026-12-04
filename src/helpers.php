@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Laravel\Brainfuck\Cache\CacheManager;
 use Laravel\Brainfuck\Config\Repository;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Foundation\Application;
@@ -59,6 +60,22 @@ if (! function_exists('db')) {
         }
 
         return $manager;
+    }
+}
+
+if (! function_exists('cache')) {
+    /**
+     * Resolve the cache manager, or read a key from the default store.
+     */
+    function cache(?string $key = null, mixed $default = null): mixed
+    {
+        $manager = app(CacheManager::class);
+
+        if (! $manager instanceof CacheManager) {
+            throw new RuntimeException('The cache manager could not be resolved.');
+        }
+
+        return $key === null ? $manager : $manager->store()->get($key, $default);
     }
 }
 

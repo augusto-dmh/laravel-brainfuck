@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Exception;
 use InvalidArgumentException;
 use Laravel\Brainfuck\Foundation\Application;
+use Laravel\Brainfuck\Http\UploadedFile;
 use Laravel\Brainfuck\Support\Arr;
 use RuntimeException;
 
@@ -185,6 +186,9 @@ final class Validator
             'regex' => $parameter !== null && $this->matchesRegex($value, $parameter),
             'unique' => $parameter !== null && $this->unique($value, $parameter),
             'exists' => $parameter !== null && $this->exists($value, $parameter),
+            'file' => $value instanceof UploadedFile && $value->isValid(),
+            'image' => $value instanceof UploadedFile && $value->isValid() && str_starts_with($value->mimeType(), 'image/'),
+            'mimes' => $parameter !== null && $this->hasMime($value, $parameter),
             default => throw new InvalidArgumentException("Unsupported validation rule [{$name}]."),
         };
     }
@@ -224,6 +228,10 @@ final class Validator
 
     private function measure(mixed $value, bool $numeric): ?float
     {
+        if ($value instanceof UploadedFile) {
+            return $value->getSize() / 1024;
+        }
+
         if ($numeric) {
             return is_numeric($value) ? (float) $value : null;
         }
@@ -287,6 +295,21 @@ final class Validator
         }
 
         return $this->connection()->table($table)->where($column, $value)->exists();
+    }
+
+    private function hasMime(mixed $value, string $parameter): bool
+    {
+        if (! $value instanceof UploadedFile || ! $value->isValid()) {
+            return false;
+        }
+
+        $extension = $value->extension();
+        $allowed = array_map(
+            static fn (string $item): string => strtolower(trim($item)),
+            explode(',', $parameter),
+        );
+
+        return $extension !== '' && in_array($extension, $allowed, true);
     }
 
     private function connection(): \Laravel\Brainfuck\Database\Connection
@@ -369,7 +392,7 @@ final class Validator
         }
 
         $parts = explode(',', $parameter);
-        $map = ['value' => $parameter, 'min' => $parts[0]];
+        $map = ['value' => $parameter, 'min' => $parts[0], 'max' => $parts[0]];
 
         if (count($parts) > 1) {
             $map['max'] = $parts[1];
@@ -433,6 +456,9 @@ final class Validator
             'regex' => 'The :attribute field format is invalid.',
             'unique' => 'The :attribute has already been taken.',
             'exists' => 'The selected :attribute is invalid.',
+            'file' => 'The :attribute must be a valid uploaded file.',
+            'image' => 'The :attribute must be an image.',
+            'mimes' => 'The :attribute must be a file of type: :value.',
             default => 'The :attribute field is invalid.',
         };
     }

@@ -1,7 +1,7 @@
 # STATE
 
-**Current phase:** 3 — Cache, storage and mail
-**Last gate:** Phase 2 done: 301 tests, 1398 assertions, PHPStan level 8 clean, HTTP/CLI/serve/auth smoke green.
+**Current phase:** 3 — Cache, storage, mail, password reset and email verification
+**Last gate:** Phase 3 core: 373 tests, 1755 assertions, PHPStan level 8 clean, HTTP/CLI/serve/auth smoke green.
 
 ## Phase 1 work
 
@@ -25,6 +25,19 @@
 | Authorization | `src/Auth/Access/*`, `Auth`/`Gate` facades, `Authenticate`, `RedirectIfAuthenticated` | Done |
 | Demo | login/register/dashboard/logout routes and Brainfuck templates | Done |
 
+## Phase 3 work
+
+| Slice | Files | State |
+|---|---|---|
+| Cache | `src/Cache/*`, `config/cache.php`, cache migration, `Cache` facade, `cache()` helper | Done |
+| Filesystem | `src/Filesystem/*`, `config/filesystems.php`, `Storage` facade | Done |
+| Uploads | `src/Http/UploadedFile.php`, `Request::file()`, `file`/`image`/`mimes` rules | Done |
+| Mail | `src/Mail/*`, `config/mail.php`, `Mail` facade, MIME, SMTP/log/array transports | Done |
+| Password reset | `src/Auth/Passwords/*`, reset/forgot routes, `ResetPassword` mailable | Done |
+| Email verification | `src/Auth/Verification/*`, verification routes, `VerifyEmail` mailable | Done |
+| Notifications | Mail and database channels | Pending |
+| Social login | OAuth contract and drivers | Pending |
+
 ## Decisions
 
 - Host infrastructure stays in PHP; Brainfuck remains the application/view language. This matches how Go/Rust runtimes provide SQL, queues and crypto.
@@ -36,21 +49,29 @@
 - Sessions use the file driver and rotate the id on login and logout; remember-me tokens are stored as SHA-256 hashes.
 - Validation failures redirect back with flashed errors and old input for HTML, or return 422 JSON for API requests.
 - Authorization failures render a 403 page or JSON 403.
-- Password reset email, email verification and social login are deferred to Phase 3, where mail and HTTP clients exist.
+- Cache drivers are array, file and database; file writes are atomic and
+  increments take an advisory lock.
+- Filesystem paths are always relative to their disk; absolute paths, NUL bytes,
+  `..` segments and root deletes are rejected.
+- Mail messages are immutable clones; the SMTP transport supports STARTTLS and
+  AUTH LOGIN and dot-stuffs message bodies.
+- Password reset and email verification tokens are stored as SHA-256 hashes,
+  expire on a clock and are consumed once.
 
 ## Phase 3 plan
 
-1. Cache repository with array, file and database drivers; `remember`, `forever`, increment.
-2. Filesystem abstraction, local disk, uploads, MIME checks and signed URLs.
-3. Mail transports (log, file, SMTP), Mailable objects and Brainfuck-rendered mail views.
-4. Password reset and email verification on top of the mail layer.
-5. Notifications over mail and database channels.
-6. Gate: full suite, PHPStan, smoke and commit.
+1. ~~Cache repository with array, file and database drivers; `remember`, `forever`, increment.~~
+2. ~~Filesystem abstraction, local disk, uploads and MIME checks.~~
+3. ~~Mail transports (log, file, SMTP), Mailable objects and Brainfuck-rendered mail views.~~
+4. ~~Password reset and email verification on top of the mail layer.~~
+5. Signed URLs and signature validation middleware.
+6. Notifications over mail and database channels.
+7. Social login drivers behind a contract, with a fake driver for tests.
+8. Gate: full suite, PHPStan, smoke and commit.
 
 ## Next actions
 
-1. Build cache contracts, array/file/database stores and tests.
-2. Add filesystem/storage and upload handling.
-3. Add mail transports and Mailables.
-4. Add password reset and email verification.
-5. Run `composer check`, smoke tests and commit Phase 3.
+1. Build signed URLs and the signature middleware.
+2. Build notifications: contract, mail/database channels, migration and tests.
+3. Build the HTTP client and social login contract, drivers and fake driver.
+4. Run `composer check`, all smoke tests and commit Phase 3.

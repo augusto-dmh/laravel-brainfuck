@@ -9,6 +9,7 @@ return [
     'defaults' => [
         'guard' => Env::get('AUTH_GUARD', 'web'),
         'passwords' => 'users',
+        'provider' => 'users',
     ],
 
     'guards' => [
@@ -35,4 +36,10 @@ return [
     ],
 
     'remember' => 576000,
+
+    'verification' => [
+        'provider' => 'users',
+        'table' => 'email_verification_tokens',
+        'expire' => 1440,
+    ],
 ];

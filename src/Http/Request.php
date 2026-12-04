@@ -22,6 +22,7 @@ final class Request
      * @param  array<string, string>  $headerLookup
      * @param  array<string, string>  $queryLookup
      * @param  array<string, string>  $cookies
+     * @param  array<string, mixed>  $files
      */
     private function __construct(
         private readonly string $method,
@@ -32,13 +33,15 @@ final class Request
         private readonly array $queryLookup,
         private readonly array $cookies,
         private readonly string $body,
+        private readonly array $files = [],
     ) {
     }
 
     /**
      * @param array<string, string> $headers
+     * @param array<string, mixed> $files
      */
-    public static function create(string $method, string $uri, array $headers = [], string $body = ''): self
+    public static function create(string $method, string $uri, array $headers = [], string $body = '', array $files = []): self
     {
         $method = strtoupper($method);
         $parts = parse_url($uri);
@@ -65,7 +68,7 @@ final class Request
         $queryLookup = self::normalizeLookup($query);
         $cookies = self::parseCookies(self::findHeader($normalizedHeaders, 'cookie') ?? '');
 
-        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body);
+        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body, $files);
     }
 
     public static function fromGlobals(): self
@@ -115,6 +118,7 @@ final class Request
 
         [$normalizedHeaders, $headerLookup] = self::normalizeHeaders($headers);
         $queryLookup = self::normalizeLookup($query);
+        $files = self::normalizeUploadedFiles($_FILES);
 
         $parts = parse_url($uri);
         $path = $parts['path'] ?? '/';
@@ -125,7 +129,7 @@ final class Request
             $path = '/'.$path;
         }
 
-        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body);
+        return new self($method, $path, $query, $normalizedHeaders, $headerLookup, $queryLookup, $cookies, $body, $files);
     }
 
     public function method(): string
@@ -211,7 +215,7 @@ final class Request
                 }
             }
 
-            return $input;
+            return array_merge($input, $this->files);
         }
 
         $parsed = [];
@@ -226,7 +230,27 @@ final class Request
             }
         }
 
-        return $input;
+        return array_merge($input, $this->files);
+    }
+
+    public function file(string $key): ?UploadedFile
+    {
+        $file = Arr::get($this->files, $key);
+
+        return $file instanceof UploadedFile ? $file : null;
+    }
+
+    public function hasFile(string $key): bool
+    {
+        return Arr::has($this->files, $key);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function files(): array
+    {
+        return $this->files;
     }
 
     public function input(string $key, mixed $default = null): mixed
@@ -349,11 +373,65 @@ final class Request
     }
 
     /**
+     * @param array<mixed, mixed> $files
+     * @return array<string, mixed>
+     */
+    private static function normalizeUploadedFiles(array $files): array
+    {
+        $normalized = [];
+
+        foreach ($files as $key => $file) {
+            if (! is_string($key) || ! is_array($file)) {
+                continue;
+            }
+
+            $name = $file['name'] ?? null;
+
+            if (is_array($name)) {
+                $normalized[$key] = self::expandUploadedFiles($file, $name);
+
+                continue;
+            }
+
+            if (is_string($name)) {
+                $normalized[$key] = UploadedFile::fromArray($file);
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param array<mixed, mixed> $file
+     * @param array<mixed, mixed> $names
+     * @return array<int|string, UploadedFile>
+     */
+    private static function expandUploadedFiles(array $file, array $names): array
+    {
+        $normalized = [];
+
+        foreach ($names as $index => $name) {
+            if (! is_string($name)) {
+                continue;
+            }
+
+            $normalized[$index] = UploadedFile::fromArray([
+                'name' => $name,
+                'tmp_name' => is_array($file['tmp_name'] ?? null) ? ($file['tmp_name'][$index] ?? '') : '',
+                'size' => is_array($file['size'] ?? null) ? ($file['size'][$index] ?? null) : null,
+                'error' => is_array($file['error'] ?? null) ? ($file['error'][$index] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE,
+                'type' => is_array($file['type'] ?? null) ? ($file['type'][$index] ?? null) : null,
+            ]);
+        }
+
+        return $normalized;
+    }
+
+    /**
      * @param array<mixed, mixed> $headers
      * @return array{0: array<string, string>, 1: array<string, string>}
      */
-    private static function normalizeHeaders(array $headers): array
-    {
+    private static function normalizeHeaders(array $headers): array    {
         $normalized = [];
         $lookup = [];
         foreach ($headers as $name => $value) {

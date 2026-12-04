@@ -7,11 +7,16 @@ namespace Laravel\Brainfuck\Foundation;
 use Laravel\Brainfuck\Config\Repository;
 use Laravel\Brainfuck\Auth\Access\Gate;
 use Laravel\Brainfuck\Auth\AuthManager;
+use Laravel\Brainfuck\Auth\Passwords\PasswordBrokerManager;
+use Laravel\Brainfuck\Auth\Verification\EmailVerificationManager;
+use Laravel\Brainfuck\Cache\CacheManager;
 use Laravel\Brainfuck\Database\Connection;
 use Laravel\Brainfuck\Database\DatabaseManager;
 use Laravel\Brainfuck\Database\Schema\Builder as SchemaBuilder;
+use Laravel\Brainfuck\Filesystem\FilesystemManager;
 use Laravel\Brainfuck\Hashing\Hasher;
 use Laravel\Brainfuck\Http\CookieJar;
+use Laravel\Brainfuck\Mail\MailManager;
 use Laravel\Brainfuck\Session\FileHandler;
 use Laravel\Brainfuck\Session\Handler;
 use Laravel\Brainfuck\Session\Manager as SessionManager;
@@ -182,7 +187,12 @@ final class Application
         $this->container->bind(Handler::class, fn (): Handler => $this->sessionManager()->handler());
         $this->container->singleton(Hasher::class, fn (): Hasher => $this->createHasher());
         $this->container->singleton(AuthManager::class, fn (): AuthManager => new AuthManager($this));
+        $this->container->singleton(PasswordBrokerManager::class, fn (): PasswordBrokerManager => new PasswordBrokerManager($this));
+        $this->container->singleton(EmailVerificationManager::class, fn (): EmailVerificationManager => new EmailVerificationManager($this));
         $this->container->singleton(Gate::class, fn (): Gate => new Gate($this));
+        $this->container->singleton(CacheManager::class, fn (): CacheManager => new CacheManager($this));
+        $this->container->singleton(FilesystemManager::class, fn (): FilesystemManager => new FilesystemManager($this));
+        $this->container->singleton(MailManager::class, fn (): MailManager => new MailManager($this));
 
         Facade::setApplication($this);
     }

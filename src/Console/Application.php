@@ -20,7 +20,7 @@ use Throwable;
 
 final class Application
 {
-    public const VERSION = '0.3.0';
+    public const VERSION = '0.4.0';
 
     private readonly string $root;
 

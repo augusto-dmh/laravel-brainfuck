@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Laravel\Brainfuck\Bf;
 use Laravel\Brainfuck\Builder;
+use Laravel\Brainfuck\Auth\Passwords\PasswordBroker;
 use Laravel\Brainfuck\Console\Application;
 use Laravel\Brainfuck\Http\Middleware\Authenticate;
 use Laravel\Brainfuck\Http\Middleware\RedirectIfAuthenticated;
@@ -17,7 +18,9 @@ use Laravel\Brainfuck\Machine;
 use Laravel\Brainfuck\Program;
 use Laravel\Brainfuck\Template;
 use Laravel\Brainfuck\Support\Facades\Auth;
+use Laravel\Brainfuck\Support\Facades\EmailVerification;
 use Laravel\Brainfuck\Support\Facades\Hash;
+use Laravel\Brainfuck\Support\Facades\Password;
 use App\Models\Post;
 use App\Models\User;
 
@@ -291,6 +294,7 @@ $authLayout = static function (string $heading, string $content) use ($template)
         button.danger { background: #3a1210; color: #ff8d84; border: 1px solid #64211d; }
         .errors { border: 1px solid #64211d; background: #1f0d0c; color: #ff8d84; border-radius: 9px; padding: 10px 14px; margin: 0 0 18px; font-size: 14px; }
         .errors p { margin: 0; }
+        .notice { border: 1px solid #1f5135; background: #0c1f15; color: #7ee2a8; border-radius: 9px; padding: 10px 14px; margin: 0 0 18px; font-size: 14px; }
         .alt { color: var(--muted); font-size: 14px; margin: 22px 0 0; }
         .card { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin: 0 0 20px; }
         .card p { display: flex; justify-content: space-between; gap: 16px; margin: 0; padding: 6px 0; border-bottom: 1px solid #1d1d24; }
@@ -341,6 +345,22 @@ $oldString = static function (Request $request, string $key): string {
     $value = $request->old($key);
 
     return is_string($value) ? $value : '';
+};
+
+$statusBlock = static function (Request $request): string {
+    $session = $request->sessionOrNull();
+
+    if ($session === null) {
+        return '';
+    }
+
+    $status = $session->get('status');
+
+    if (! is_string($status) || $status === '') {
+        return '';
+    }
+
+    return '<div class="notice">'.htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</div>';
 };
 
 $router->get('/login', function (Request $request) use ($template, $authLayout, $errorsBlock, $oldString): Response {
@@ -434,10 +454,186 @@ $router->post('/register', function (Request $request): Response {
         'password' => Hash::make((string) $validated['password']),
     ]);
 
+    EmailVerification::send($user);
+
     Auth::login($user);
 
     return Response::redirect('/dashboard');
 })->middleware([RedirectIfAuthenticated::class]);
+
+$router->get('/forgot-password', function (Request $request) use ($template, $authLayout, $errorsBlock, $oldString, $statusBlock): Response {
+    $content = $template->render(<<<'HTML'
+<p class="lede">Forgot the tape? Enter your email and we will send a reset link. In this demo, mail is written to <code>storage/logs/mail.log</code>.</p>
+{!! status !!}
+{!! errors !!}
+<form method="post" action="/forgot-password">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <label>Email
+        <input type="email" name="email" value="{{ email }}" required autofocus>
+    </label>
+    <button type="submit">Email reset link</button>
+</form>
+<p class="alt"><a href="/login">Back to sign in</a> · <a href="/">Home</a></p>
+HTML, [
+        'csrf' => $request->session()->token(),
+        'email' => $oldString($request, 'email'),
+        'errors' => $errorsBlock($request),
+        'status' => $statusBlock($request),
+    ]);
+
+    return $authLayout('Forgot password', $content);
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->post('/forgot-password', function (Request $request): Response {
+    $validated = $request->validate([
+        'email' => 'required|email',
+    ]);
+
+    $status = Password::sendResetLink($validated);
+
+    if ($status === PasswordBroker::RESET_LINK_SENT) {
+        $request->session()->flash('status', 'We emailed a reset link. In this demo it lands in storage/logs/mail.log.');
+
+        return Response::redirect('/forgot-password');
+    }
+
+    $request->session()->flashErrors([
+        'email' => [$status === PasswordBroker::RESET_THROTTLED
+            ? 'Please wait before requesting another reset link.'
+            : "We can't find a user with that email address."],
+    ]);
+    $request->session()->flashInput(['email' => (string) $validated['email']]);
+
+    return Response::redirect('/forgot-password');
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->get('/reset-password/{token}', function (string $token, Request $request) use ($template, $authLayout, $errorsBlock): Response {
+    $email = $request->query('email');
+    $email = is_string($email) ? $email : '';
+
+    $content = $template->render(<<<'HTML'
+<p class="lede">Choose a new password. The link expires after 60 minutes and works once.</p>
+{!! errors !!}
+<form method="post" action="/reset-password">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>Email
+        <input type="email" name="email" value="{{ email }}" required>
+    </label>
+    <label>New password
+        <input type="password" name="password" required>
+    </label>
+    <label>Confirm new password
+        <input type="password" name="password_confirmation" required>
+    </label>
+    <button type="submit">Reset password</button>
+</form>
+<p class="alt"><a href="/forgot-password">Request a new link</a> · <a href="/login">Sign in</a></p>
+HTML, [
+        'csrf' => $request->session()->token(),
+        'token' => $token,
+        'email' => $email,
+        'errors' => $errorsBlock($request),
+    ]);
+
+    return $authLayout('Reset password', $content);
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->post('/reset-password', function (Request $request): Response {
+    $validated = $request->validate([
+        'token' => 'required|string',
+        'email' => 'required|email',
+        'password' => 'required|string|min:8|confirmed',
+    ]);
+
+    $status = Password::reset($validated, static function (User $user, string $password): void {
+        $user->setAttribute('password', Hash::make($password));
+        $user->save();
+    });
+
+    if ($status === PasswordBroker::PASSWORD_RESET) {
+        $request->session()->flash('status', 'Password reset. Sign in with your new password.');
+
+        return Response::redirect('/login');
+    }
+
+    $request->session()->flashErrors([
+        'email' => [$status === PasswordBroker::RESET_LINK_FAILED
+            ? "We can't find a user with that email address."
+            : 'This password reset link is invalid or has expired.'],
+    ]);
+    $request->session()->flashInput(['email' => (string) $validated['email']]);
+
+    return Response::redirect('/forgot-password');
+})->middleware([RedirectIfAuthenticated::class]);
+
+$router->get('/email/verify', function (Request $request) use ($template, $authLayout, $statusBlock): Response {
+    $user = Auth::user();
+
+    if (! $user instanceof User) {
+        return Response::redirect('/login');
+    }
+
+    if ($user->hasVerifiedEmail()) {
+        return Response::redirect('/dashboard');
+    }
+
+    $content = $template->render(<<<'HTML'
+<p class="lede">Your email address is not verified yet. In this demo, verification mail is written to <code>storage/logs/mail.log</code>.</p>
+{!! status !!}
+<form method="post" action="/email/verification-notification">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <button type="submit">Email a verification link</button>
+</form>
+<p class="alt"><a href="/dashboard">Back to the dashboard</a></p>
+HTML, [
+        'csrf' => $request->session()->token(),
+        'status' => $statusBlock($request),
+    ]);
+
+    return $authLayout('Verify your email', $content);
+})->middleware([Authenticate::class]);
+
+$router->post('/email/verification-notification', function (Request $request): Response {
+    $user = Auth::user();
+
+    if (! $user instanceof User) {
+        return Response::redirect('/login');
+    }
+
+    if (! $user->hasVerifiedEmail()) {
+        EmailVerification::send($user);
+        $request->session()->flash('status', 'A fresh verification link was emailed. In this demo it lands in storage/logs/mail.log.');
+    }
+
+    return Response::redirect('/email/verify');
+})->middleware([Authenticate::class]);
+
+$router->get('/email/verify/{token}', function (string $token, Request $request) use ($template, $authLayout): Response {
+    $email = $request->query('email');
+    $email = is_string($email) ? $email : '';
+
+    $verified = $email !== '' && EmailVerification::verify($email, $token);
+
+    if (! $verified) {
+        $content = $template->render(<<<'HTML'
+<p class="lede">This verification link is invalid or has expired.</p>
+<p class="alt"><a href="/email/verify">Request a new link</a> · <a href="/login">Sign in</a></p>
+HTML, []);
+
+        return $authLayout('Verification failed', $content);
+    }
+
+    if (Auth::check()) {
+        $request->session()->flash('status', 'Email verified.');
+
+        return Response::redirect('/dashboard');
+    }
+
+    $request->session()->flash('status', 'Email verified. Sign in.');
+
+    return Response::redirect('/login');
+});
 
 $router->post('/logout', function (): Response {
     Auth::logout();
@@ -445,18 +641,26 @@ $router->post('/logout', function (): Response {
     return Response::redirect('/');
 })->middleware([Authenticate::class]);
 
-$router->get('/dashboard', function (Request $request) use ($template, $authLayout): Response {
+$router->get('/dashboard', function (Request $request) use ($template, $authLayout, $statusBlock): Response {
     $user = Auth::user();
 
     if (! $user instanceof User) {
         return Response::redirect('/login');
     }
 
+    $verified = $user->hasVerifiedEmail();
+    $verification = $verified
+        ? ''
+        : '<div class="notice">Your email is not verified. <a href="/email/verify">Verify it</a>.</div>';
+
     $content = $template->render(<<<'HTML'
 <p class="lede">The session is signed, the cookie is rotated, the tape is yours.</p>
+{!! status !!}
+{!! verification !!}
 <div class="card">
     <p><span>Name</span><strong>{{ name }}</strong></p>
     <p><span>Email</span><strong>{{ email }}</strong></p>
+    <p><span>Email status</span><strong>{{ email_status }}</strong></p>
     <p><span>User id</span><strong>{{ id }}</strong></p>
 </div>
 <form method="post" action="/logout">
@@ -467,8 +671,11 @@ $router->get('/dashboard', function (Request $request) use ($template, $authLayo
 HTML, [
         'name' => (string) $user->name,
         'email' => (string) $user->email,
+        'email_status' => $verified ? 'Verified' : 'Not verified',
         'id' => $user->getAuthIdentifier(),
         'csrf' => $request->session()->token(),
+        'status' => $statusBlock($request),
+        'verification' => $verification,
     ]);
 
     return $authLayout('Dashboard', $content);
