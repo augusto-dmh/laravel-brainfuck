@@ -4,22 +4,34 @@ declare(strict_types=1);
 
 namespace Laravel\Brainfuck\Tests\Feature;
 
+use Laravel\Brainfuck\Auth\Authenticatable;
 use Laravel\Brainfuck\Database\Factory;
 use Laravel\Brainfuck\Database\Model;
 use Laravel\Brainfuck\Database\Schema\Blueprint;
+use Laravel\Brainfuck\Http\Middleware\StartSession;
 use Laravel\Brainfuck\Http\Request;
 use Laravel\Brainfuck\Http\Response;
 use Laravel\Brainfuck\Http\Router;
+use Laravel\Brainfuck\Http\UploadedFile;
 use Laravel\Brainfuck\Testing\TestCase;
 
 final class TestingKitTest extends TestCase
 {
     protected function routes(Router $router): void
     {
+        $router->middleware([StartSession::class]);
         $router->get('/hello/{name}', static fn (string $name): Response => Response::text('Hello '.$name));
         $router->post('/echo', static fn (Request $request): Response => Response::json($request->all()));
         $router->get('/redirect', static fn (): Response => Response::redirect('/hello/there'));
         $router->get('/json', static fn (): Response => Response::json(['user' => ['name' => 'Tape']], 201));
+        $router->get('/session', static fn (Request $request): Response => Response::json([
+            'token' => $request->session()->token(),
+        ]));
+        $router->post('/upload', static fn (Request $request): Response => Response::json([
+            'name' => $request->file('image')?->getClientOriginalName(),
+            'size' => $request->file('image')?->getSize(),
+            'note' => $request->input('note'),
+        ]));
     }
 
     public function testRequestsAreDispatchedThroughTheKernel(): void
@@ -46,6 +58,28 @@ final class TestingKitTest extends TestCase
         $this->get('/json')->assertStatus(201)->assertJsonPath('user.name', 'Tape');
         $this->get('/redirect')->assertRedirect('/hello/there');
         $this->get('/missing')->assertStatus(404)->assertDontSee('Hello');
+    }
+
+    public function testActingAsKeepsTheSessionAndItsCsrfToken(): void
+    {
+        $this->actingAs(new TestSessionUser('42'));
+
+        $this->get('/session')
+            ->assertOk()
+            ->assertJsonPath('token', $this->csrfToken());
+
+        self::assertSame(64, strlen($this->csrfToken()));
+    }
+
+    public function testUploadedFilesReachTheRequest(): void
+    {
+        $this->postFiles('/upload', [
+            'image' => UploadedFile::fake('cover.png', 'png'),
+        ], ['note' => 'hello'])
+            ->assertOk()
+            ->assertJsonPath('name', 'cover.png')
+            ->assertJsonPath('size', 3)
+            ->assertJsonPath('note', 'hello');
     }
 
     public function testMigrationsRunAgainstTheTestDatabase(): void
@@ -82,6 +116,47 @@ final class TestingKitTest extends TestCase
         $many = WidgetFactory::new()->count(3)->createMany();
         self::assertCount(3, $many);
         $this->assertDatabaseCount('widgets', 4);
+    }
+}
+
+final class TestSessionUser implements Authenticatable
+{
+    public function __construct(private readonly string $id)
+    {
+    }
+
+    public function getAuthIdentifierName(): string
+    {
+        return 'id';
+    }
+
+    public function getAuthIdentifier(): int|string
+    {
+        return $this->id;
+    }
+
+    public function getAuthPassword(): string
+    {
+        return '';
+    }
+
+    public function getAuthPasswordName(): string
+    {
+        return 'password';
+    }
+
+    public function getRememberToken(): ?string
+    {
+        return null;
+    }
+
+    public function setRememberToken(?string $token): void
+    {
+    }
+
+    public function getRememberTokenName(): string
+    {
+        return 'remember_token';
     }
 }
 

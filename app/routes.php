@@ -14,6 +14,7 @@ use Laravel\Brainfuck\Http\Middleware\VerifyCsrfToken;
 use Laravel\Brainfuck\Http\Request;
 use Laravel\Brainfuck\Http\Response;
 use Laravel\Brainfuck\Http\Router;
+use Laravel\Brainfuck\Http\UploadedFile;
 use Laravel\Brainfuck\Foundation\Application as FoundationApplication;
 use Laravel\Brainfuck\Machine;
 use Laravel\Brainfuck\Program;
@@ -23,9 +24,13 @@ use Laravel\Brainfuck\Support\Facades\EmailVerification;
 use Laravel\Brainfuck\Support\Facades\Hash;
 use Laravel\Brainfuck\Support\Facades\Password;
 use Laravel\Brainfuck\Support\Facades\Social;
+use App\Models\Comment;
 use App\Models\Post;
 use App\Models\User;
 use App\Events\NotePublished;
+use App\Notifications\CommentPosted;
+use Laravel\Brainfuck\Support\Facades\Gate;
+use Laravel\Brainfuck\Support\Facades\Storage;
 use Laravel\Brainfuck\Broadcasting\BroadcastManager;
 use Laravel\Brainfuck\Page\Page;
 use Laravel\Brainfuck\Support\Facades\Broadcast;
@@ -190,7 +195,7 @@ HTML, [
 HTML, ['posts' => $items]));
 });
 
-$router->get('/blog/{id}', function (int $id) use ($template): Response {
+$router->get('/blog/{id}', function (int $id, Request $request) use ($template): Response {
     $post = Post::find($id);
 
     if ($post === null) {
@@ -214,23 +219,87 @@ $router->get('/blog/{id}', function (int $id) use ($template): Response {
 HTML, ['id' => $id]), 404);
     }
 
+    $viewer = Auth::user();
+    $viewer = $viewer instanceof User ? $viewer : null;
+    $isAuthor = $viewer !== null
+        && is_numeric($post->getAttribute('user_id'))
+        && (int) $post->getAttribute('user_id') === (int) $viewer->getKey();
+
     $comments = '';
 
     foreach ($post->comments as $comment) {
+        $delete = '';
+
+        if ($viewer !== null && Gate::allows('delete', $comment)) {
+            $delete = $template->render(<<<'HTML'
+<form method="post" action="/comments/{{ comment_id }}" class="delete">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <button type="submit">Delete</button>
+</form>
+HTML, [
+                'comment_id' => (string) $comment->getKey(),
+                'csrf' => $request->session()->token(),
+            ]);
+        }
+
         $comments .= $template->render(<<<'HTML'
 <div class="comment">
-    <strong>{{ author }}</strong>
+    <div class="comment-head"><strong>{{ author }}</strong>{!! delete !!}</div>
     <p>{{ body }}</p>
 </div>
 HTML, [
             'author' => (string) $comment->author,
             'body' => (string) $comment->body,
+            'delete' => $delete,
         ]);
     }
 
     if ($comments === '') {
         $comments = '<p class="empty">No comments yet. The tape is a quiet place.</p>';
     }
+
+    $oldBody = $request->old('body');
+    $commentForm = $viewer === null
+        ? '<p class="empty"><a href="/login">Sign in</a> to leave a comment.</p>'
+        : $template->render(<<<'HTML'
+<form method="post" action="/blog/{{ post_id }}/comments" class="stack">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <label>Your comment
+        <textarea name="body" rows="4" required minlength="2" maxlength="1000">{{ body }}</textarea>
+    </label>
+    <button type="submit">Post comment</button>
+</form>
+HTML, [
+            'post_id' => (string) $post->getKey(),
+            'csrf' => $request->session()->token(),
+            'body' => is_string($oldBody) ? $oldBody : '',
+        ]);
+
+    $image = $post->imageUrl();
+    $cover = $image === null
+        ? ''
+        : '<img class="cover" src="'.htmlspecialchars($image, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'" alt="Cover image for '.htmlspecialchars((string) $post->title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
+
+    $uploadForm = $isAuthor
+        ? $template->render(<<<'HTML'
+<form method="post" action="/blog/{{ post_id }}/image" enctype="multipart/form-data" class="stack upload">
+    <input type="hidden" name="_token" value="{{ csrf }}">
+    <label>Cover image (JPEG, PNG, GIF or WebP, up to 2 MB)
+        <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" required>
+    </label>
+    <button type="submit">Upload image</button>
+</form>
+HTML, [
+            'post_id' => (string) $post->getKey(),
+            'csrf' => $request->session()->token(),
+        ])
+        : '';
+
+    $session = $request->sessionOrNull();
+    $status = $session?->get('status');
+    $notice = is_string($status) && $status !== ''
+        ? '<div class="notice">'.htmlspecialchars($status, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</div>'
+        : '';
 
     return Response::html($template->render(<<<'HTML'
 <!doctype html>
@@ -247,11 +316,21 @@ HTML, [
         a { color: var(--red); }
         h1 { font-size: clamp(2rem, 6vw, 3.2rem); line-height: 1.08; margin: 8px 0 10px; }
         .meta { color: var(--muted); font-size: 13px; margin: 0 0 32px; }
+        .cover { display: block; width: 100%; border-radius: 14px; border: 1px solid var(--line); margin: 0 0 24px; }
+        .notice { border: 1px solid #1f5135; background: #0c1f15; color: #7ee2a8; border-radius: 9px; padding: 10px 14px; margin: 0 0 20px; font-size: 14px; }
         .body { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 24px 26px; white-space: pre-line; }
         h2 { margin: 40px 0 14px; font-size: 1.1rem; color: var(--muted); text-transform: uppercase; letter-spacing: .14em; }
         .comment { border-left: 3px solid var(--red); padding: 4px 0 4px 18px; margin: 0 0 18px; }
+        .comment-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
         .comment p { margin: 4px 0 0; color: var(--muted); }
         .empty { color: var(--muted); }
+        .stack { display: grid; gap: 12px; margin: 24px 0 0; }
+        label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+        textarea { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #0b0b0f; color: var(--text); font: inherit; }
+        input[type=file] { color: var(--muted); font: inherit; }
+        .stack button { justify-self: start; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--red); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+        .delete button { padding: 4px 10px; border: 1px solid #64211d; border-radius: 7px; background: #3a1210; color: #ff8d84; font: inherit; font-size: 12px; cursor: pointer; }
+        .upload { border-top: 1px solid var(--line); padding-top: 24px; }
         .back { display: inline-block; margin-top: 28px; color: var(--muted); }
     </style>
 </head>
@@ -259,9 +338,13 @@ HTML, [
 <main>
     <h1>{{ title }}</h1>
     <p class="meta">{{ date }}</p>
+    {!! notice !!}
+    {!! cover !!}
     <div class="body">{{ body }}</div>
     <h2>Comments</h2>
     {!! comments !!}
+    {!! comment_form !!}
+    {!! upload_form !!}
     <a class="back" href="/blog">Back to the blog</a>
 </main>
 </body>
@@ -271,8 +354,122 @@ HTML, [
         'date' => $post->published_at?->format('F j, Y') ?? 'Unpublished',
         'body' => (string) $post->body,
         'comments' => $comments,
+        'comment_form' => $commentForm,
+        'upload_form' => $uploadForm,
+        'cover' => $cover,
+        'notice' => $notice,
     ]));
 });
+
+$router->post('/blog/{id}/comments', function (int $id, Request $request): Response {
+    $post = Post::find($id);
+
+    if ($post === null) {
+        return Response::text('That post is not on the tape.', 404);
+    }
+
+    $user = Auth::user();
+
+    if (! $user instanceof User) {
+        return Response::redirect('/login');
+    }
+
+    $validated = $request->validate([
+        'body' => 'required|string|min:2|max:1000',
+    ]);
+
+    $comment = Comment::create([
+        'post_id' => (int) $post->getKey(),
+        'user_id' => (int) $user->getKey(),
+        'author' => (string) $user->name,
+        'body' => trim((string) $validated['body']),
+    ]);
+
+    $author = $post->author;
+
+    if ($author instanceof User) {
+        $author->notify(new CommentPosted(
+            (int) $post->getKey(),
+            (string) $post->title,
+            (string) $user->name,
+            (string) $comment->body,
+        ));
+    }
+
+    $request->session()->flash('status', 'Comment posted. The tape recorded it.');
+
+    return Response::redirect('/blog/'.$post->getKey());
+})->middleware([Authenticate::class]);
+
+$router->delete('/comments/{id}', function (int $id, Request $request): Response {
+    $comment = Comment::find($id);
+
+    if ($comment === null) {
+        return Response::text('That comment is not on the tape.', 404);
+    }
+
+    Gate::authorize('delete', $comment);
+
+    $postId = (int) $comment->getAttribute('post_id');
+    $comment->delete();
+
+    $request->session()->flash('status', 'Comment deleted. The tape forgets on purpose.');
+
+    return Response::redirect('/blog/'.$postId);
+})->middleware([Authenticate::class]);
+
+$router->post('/blog/{id}/image', function (int $id, Request $request): Response {
+    $post = Post::find($id);
+
+    if ($post === null) {
+        return Response::text('That post is not on the tape.', 404);
+    }
+
+    $user = Auth::user();
+
+    if (! $user instanceof User) {
+        return Response::redirect('/login');
+    }
+
+    $owner = $post->getAttribute('user_id');
+
+    if (is_numeric($owner) && (int) $owner !== (int) $user->getKey()) {
+        return Response::text('Only the author may change this post.', 403);
+    }
+
+    $validated = $request->validate([
+        'image' => 'required|file|image|mimes:jpg,jpeg,png,gif,webp|max:2048',
+    ]);
+
+    $file = $validated['image'] ?? null;
+
+    if (! $file instanceof UploadedFile) {
+        return Response::text('The upload is not a readable image.', 422);
+    }
+
+    $contents = file_get_contents($file->getPathname());
+
+    if ($contents === false) {
+        throw new RuntimeException('Unable to read the uploaded image.');
+    }
+
+    $extension = $file->extension() !== '' ? $file->extension() : 'bin';
+    $path = 'posts/'.$post->getKey().'/'.bin2hex(random_bytes(8)).'.'.$extension;
+    $disk = Storage::disk('public');
+    $disk->put($path, $contents);
+
+    $previous = $post->getAttribute('image_path');
+
+    if (is_string($previous) && $previous !== '' && $previous !== $path) {
+        $disk->delete($previous);
+    }
+
+    $post->update(['image_path' => $path]);
+
+    $request->session()->flash('status', 'Image uploaded. The post looks better already.');
+
+    return Response::redirect('/blog/'.$post->getKey());
+})->middleware([Authenticate::class]);
 
 $authLayout = static function (string $heading, string $content, int $status = 200) use ($template): Response {
     return Response::html($template->render(<<<'HTML'

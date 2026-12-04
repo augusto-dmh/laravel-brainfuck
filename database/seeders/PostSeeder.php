@@ -6,7 +6,9 @@ namespace Database\Seeders;
 
 use App\Models\Comment;
 use App\Models\Post;
+use App\Models\User;
 use Laravel\Brainfuck\Database\Seeder;
+use Laravel\Brainfuck\Foundation\Application;
 
 final class PostSeeder extends Seeder
 {
@@ -15,6 +17,11 @@ final class PostSeeder extends Seeder
         if (Post::query()->count() > 0) {
             return;
         }
+
+        $application = Application::instance();
+        $hasUsers = $application !== null && $application->db()->schema()->hasTable('users');
+        $author = $hasUsers ? User::query()->where('email', 'demo@example.com')->first() : null;
+        $authorId = $author instanceof User ? (int) $author->getKey() : null;
 
         $posts = [
             [
@@ -30,6 +37,10 @@ final class PostSeeder extends Seeder
         ];
 
         foreach ($posts as $attributes) {
+            if ($authorId !== null) {
+                $attributes['user_id'] = $authorId;
+            }
+
             $post = Post::create($attributes);
 
             Comment::create([

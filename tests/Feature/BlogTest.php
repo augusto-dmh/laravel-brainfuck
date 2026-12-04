@@ -50,14 +50,13 @@ PHP);
             ], true).";\n",
         );
 
-        $source = dirname(__DIR__, 2).'/database/migrations/2026_12_03_000001_create_posts_table.php';
-        copy($source, $this->basePath.'/database/migrations/'.basename($source));
+        copy(dirname(__DIR__, 2).'/config/auth.php', $this->basePath.'/config/auth.php');
 
         $this->application = new Application($this->basePath);
 
         $migrator = new Migrator(
             $this->application->db()->connection(),
-            $this->basePath.'/database/migrations',
+            dirname(__DIR__, 2).'/database/migrations',
         );
         $migrator->migrate();
 
@@ -77,6 +76,7 @@ PHP);
 
             @unlink($this->basePath.'/database/database.sqlite');
             @unlink($this->basePath.'/config/app.php');
+            @unlink($this->basePath.'/config/auth.php');
             @unlink($this->basePath.'/config/database.php');
             @rmdir($this->basePath.'/database/migrations');
             @rmdir($this->basePath.'/database');

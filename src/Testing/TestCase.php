@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace Laravel\Brainfuck\Testing;
 
 use JsonException;
+use Laravel\Brainfuck\Auth\Authenticatable;
+use Laravel\Brainfuck\Auth\SessionGuard;
 use Laravel\Brainfuck\Database\Migrations\Migrator;
 use Laravel\Brainfuck\Database\Model;
 use Laravel\Brainfuck\Foundation\Application;
 use Laravel\Brainfuck\Http\Kernel;
 use Laravel\Brainfuck\Http\Request;
+use Laravel\Brainfuck\Http\Response;
 use Laravel\Brainfuck\Http\Router;
+use Laravel\Brainfuck\Http\UploadedFile;
+use Laravel\Brainfuck\Session\Manager as SessionManager;
+use Laravel\Brainfuck\Session\Store;
 use Laravel\Brainfuck\Support\Env;
 use Laravel\Brainfuck\Support\Facades\Facade;
 use PHPUnit\Framework\TestCase as PHPUnit;
@@ -32,6 +38,11 @@ abstract class TestCase extends PHPUnit
     protected Application $app;
 
     protected Router $router;
+
+    /** @var array<string, string> */
+    private array $testCookies = [];
+
+    private string $testCsrfToken = '';
 
     private string $basePath = '';
 
@@ -114,6 +125,41 @@ abstract class TestCase extends PHPUnit
     }
 
     /**
+     * Sign a user in for every following request on this test.
+     *
+     * The session and its CSRF token are written through the real session
+     * manager, so state-changing requests can send csrfToken() as _token.
+     */
+    public function actingAs(Authenticatable $user, ?string $guard = null): static
+    {
+        $configured = $this->app->config()->get('auth.defaults.guard', 'web');
+        $guard ??= is_string($configured) && $configured !== '' ? $configured : 'web';
+        $this->testCsrfToken = bin2hex(random_bytes(32));
+
+        $manager = $this->app->make(SessionManager::class);
+
+        if (! $manager instanceof SessionManager) {
+            throw new \RuntimeException('The session manager could not be resolved.');
+        }
+
+        $store = new Store(SessionManager::generateId(), [
+            'login_'.$guard.'_'.sha1(SessionGuard::class) => $user->getAuthIdentifier(),
+            Store::CSRF_TOKEN => $this->testCsrfToken,
+        ]);
+        $manager->save($store);
+
+        $cookie = $this->app->config()->get('session.cookie', 'brainfuck_session');
+        $this->testCookies[is_string($cookie) && $cookie !== '' ? $cookie : 'brainfuck_session'] = $store->id();
+
+        return $this;
+    }
+
+    public function csrfToken(): string
+    {
+        return $this->testCsrfToken;
+    }
+
+    /**
      * @param  array<string, string>  $headers
      */
     public function get(string $uri, array $headers = []): TestResponse
@@ -148,6 +194,24 @@ abstract class TestCase extends PHPUnit
         }
 
         return $this->request('POST', $uri, $headers + ['Content-Type' => 'application/json'], $body);
+    }
+
+    /**
+     * POST a form together with uploaded files.
+     *
+     * @param  array<string, UploadedFile>  $files
+     * @param  array<string, mixed>  $data
+     * @param  array<string, string>  $headers
+     */
+    public function postFiles(string $uri, array $files, array $data = [], array $headers = []): TestResponse
+    {
+        return $this->request(
+            'POST',
+            $uri,
+            $headers + ['Content-Type' => 'application/x-www-form-urlencoded'],
+            http_build_query($data),
+            $files,
+        );
     }
 
     /**
@@ -188,14 +252,54 @@ abstract class TestCase extends PHPUnit
 
     /**
      * @param  array<string, string>  $headers
+     * @param  array<string, UploadedFile>  $files
      */
-    public function request(string $method, string $uri, array $headers = [], string $body = ''): TestResponse
+    public function request(string $method, string $uri, array $headers = [], string $body = '', array $files = []): TestResponse
     {
+        if ($this->testCookies !== [] && ! $this->hasHeader($headers, 'Cookie')) {
+            $pairs = [];
+
+            foreach ($this->testCookies as $name => $value) {
+                $pairs[] = $name.'='.rawurlencode($value);
+            }
+
+            $headers['Cookie'] = implode('; ', $pairs);
+        }
+
         $response = (new Kernel($this->router, debug: true))->handle(
-            Request::create($method, $uri, $headers, $body),
+            Request::create($method, $uri, $headers, $body, $files),
         );
 
+        $this->rememberCookies($response);
+
         return new TestResponse($response);
+    }
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    private function hasHeader(array $headers, string $name): bool
+    {
+        foreach (array_keys($headers) as $header) {
+            if (strcasecmp((string) $header, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function rememberCookies(Response $response): void
+    {
+        foreach ($response->cookies() as $cookie) {
+            if ($cookie->value() === '' && $cookie->expires() < time()) {
+                unset($this->testCookies[$cookie->name()]);
+
+                continue;
+            }
+
+            $this->testCookies[$cookie->name()] = $cookie->value();
+        }
     }
 
     /**
