@@ -1,0 +1,230 @@
+# Laravel Brainfuck
+
+**The full-stack Brainfuck framework. Batteries included. Sanity optional.**
+
+Laravel Go brought the framework to Go. Laravel Rust brought it to Rust.
+Laravel Brainfuck brings it to the only language with no dependencies, no type
+system, and no quarterly roadmap: eight instructions and a 30,000-cell tape.
+
+This is a real framework, not a landing page. Routing, middleware, request and
+response objects, HTML-escaping views, a template compiler, an ahead-of-time
+Brainfuck-to-PHP compiler, an artisan-style CLI, a development server, and a
+PHPUnit suite that proves the whole thing works.
+
+> The framework is PHP. The application logic is Brainfuck. Obviously.
+
+## Requirements
+
+- PHP 8.2 or newer
+- Composer
+- No extensions, no services, no database, no mercy
+
+## Quick start
+
+```bash
+composer install
+php artisan bf:serve
+```
+
+Open <http://127.0.0.1:8000>.
+
+```bash
+php artisan route:list
+php artisan bf:run programs/hello.bf
+php artisan bf:eval '++++++++[>+<-]>+.' --input=''
+php artisan bf:compile programs/hello.bf --output=programs/hello.min.bf
+```
+
+## A route
+
+```php
+use Laravel\Brainfuck\Bf;
+use Laravel\Brainfuck\Http\Response;
+use Laravel\Brainfuck\Http\Router;
+
+$router = new Router();
+
+$router->get('/hello/{name}', function (string $name) {
+    return Response::html(
+        Bf::render('<h1>Hello, {{ name }}!</h1>', ['name' => $name])
+    );
+});
+
+return $router;
+```
+
+A handler is a normal PHP callable. Route parameters are injected by name and
+coerced to their declared scalar type. Return a `Response`, a string, an array
+(JSON), or a `Program` to run on the tape.
+
+Handlers can also be raw Brainfuck:
+
+```php
+use Laravel\Brainfuck\Builder;
+
+// Echo the request body back to the client, one byte at a time.
+$router->post('/echo', Builder::make()->cat()->program('echo'));
+```
+
+## Brainfuck Blade
+
+`Bf::render()` compiles the template to a Brainfuck program, caches it by template
+string, feeds one NUL-terminated value per placeholder into the tape, and runs it.
+
+```php
+Bf::render('Hello, {{ name }}!', ['name' => 'Augusto']);
+// Hello, Augusto!
+```
+
+- `{{ name }}` HTML-escapes the value before it becomes bytes.
+- `{!! name !!}` does not.
+- `@{{ name }}` renders the literal delimiter.
+- Values are consumed in placeholder order; repeated placeholders consume a value
+  each time.
+- NUL bytes in values are rejected, because NUL is the separator and boundaries
+  matter.
+
+A template compiles to Brainfuck that looks like this:
+
+```brainfuck
+[-]++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++.+++++++++++++++++++++++++++++.+++++++..+++.-------------------------------------------------------------------.------------.,[.,]+++++++++++++++++++++++++++++++++.
+```
+
+Static text becomes optimal `+`/`-` runs. Each placeholder becomes `,[.,]`: read a
+byte, echo it, repeat until NUL. The compiled program is a normal `Program` and can
+be run anywhere.
+
+## The HTTP kernel
+
+```php
+use Laravel\Brainfuck\Http\Kernel;
+use Laravel\Brainfuck\Http\Request;
+
+$kernel = new Kernel($router, debug: true);
+$response = $kernel->handle(Request::fromGlobals());
+
+$response->send();
+```
+
+Included:
+
+- `{parameter}` routing with URL decoding, groups and nested prefixes
+- Global, group and route middleware (closures or objects)
+- 404 fallback, 405 with `Allow`, and `HEAD` dispatched to `GET` with the body stripped
+- Reflection-based handler injection (`Request`, route parameters, scalar casts, defaults)
+- JSON, redirects, no-content responses, header-injection validation
+- Debug and production exception responses
+
+## The tape
+
+- 30,000 cells, unsigned 8-bit, wrapping
+- Pointer starts at 0; leaving the tape throws `TapeException`
+- Input is bytes; EOF reads as `0`
+- Unmatched brackets throw `SyntaxException`
+- A 10,000,000-step limit throws `StepLimitException`
+- The parser folds runs, drops comments, and turns odd-delta clear loops into a single `CLEAR`
+- The compiler emits PHP closures with tape bounds and loop guards intact
+
+```php
+use Laravel\Brainfuck\Machine;
+
+$machine = new Machine();
+echo $machine->run('++++++++[>+<-]>+.'); // "\x09"
+```
+
+## The compiler
+
+```php
+use Laravel\Brainfuck\Compiler;
+
+$compiled = (new Compiler())->compile('++++++++[>+<-]>+.');
+echo $compiled->run(); // "\x09"
+```
+
+`Compiler::optimize()` canonicalises a program (folds, clear loops, no comments),
+and `CompiledProgram` reproduces the interpreter byte-for-byte. The compiler is
+useful when the same program runs many times; the interpreter is useful when you
+want to watch the tape suffer.
+
+## CLI
+
+```
+php artisan bf:run <file> [--input=...] [--limit=...]
+php artisan bf:eval <code> [--input=...]
+php artisan bf:compile <file> [--output=...]
+php artisan bf:serve [--host=...] [--port=...] [--docroot=...]
+php artisan bf:route:list
+php artisan bf:hello
+```
+
+`bin/brainfuck` works without the artisan shim.
+
+## Testing
+
+```bash
+composer test        # PHPUnit
+composer analyse     # PHPStan level 8, src/
+composer check       # both
+```
+
+The suite covers the parser, interpreter, compiler parity, template escaping and
+caching, routing, middleware, handler injection, error handling, the CLI, and the
+demo application over real HTTP semantics.
+
+End-to-end verification against a real server and the real CLI:
+
+```bash
+bash scripts/smoke.sh
+bash scripts/cli-smoke.sh
+bash scripts/serve-smoke.sh
+```
+
+## Architecture
+
+```
+Request ──▶ Kernel ──▶ Router ──▶ middleware ──▶ handler
+                                                    │
+                                          Program / BF source
+                                                    │
+                                              Machine / Compiler
+                                                    │
+                                                  bytes
+                                                    │
+Response ◀──────────────────────────────────────────┘
+```
+
+- `src/Parser.php` — Brainfuck to validated IR
+- `src/Machine.php` — the interpreter
+- `src/Compiler.php` — IR to PHP source
+- `src/Builder.php` — fluent emitter for generated programs
+- `src/Template.php` — Brainfuck Blade
+- `src/Http/` — request, response, routing, kernel
+- `src/Console/Application.php` — the CLI
+- `app/` — a demo application whose landing page is rendered by Brainfuck
+- `programs/` — checked-in programs, including Hello World and cat
+
+## FAQ
+
+**Do I need to know Brainfuck?**
+No. Nobody does.
+
+**Is it production ready?**
+It is production. Readiness is a social construct.
+
+**Can I use React?**
+You can serve HTML. React can render HTML. The tape remains unbothered.
+
+**How do I debug?**
+Add `+` until it works. If it still fails, add `-`. If it never stops, the step
+limit will file an incident.
+
+**Why?**
+Laravel Go and Laravel Rust already asked the question. We answered it at the
+lowest possible level.
+
+## Credits
+
+Inspired by [Laravel Go](https://laravel.com/go) and [Laravel Rust](https://laravel.com/rust).
+Not affiliated with Laravel. Obviously.
+
+MIT licensed. The blame is transferable.

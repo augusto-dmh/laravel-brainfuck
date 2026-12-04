@@ -1,0 +1,43 @@
+{
+    "name": "laravel/brainfuck",
+    "description": "The full-stack Brainfuck framework. Batteries included. Sanity optional.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "brainfuck",
+        "framework",
+        "laravel",
+        "web"
+    ],
+    "require": {
+        "php": "^8.2"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^11.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Laravel\\Brainfuck\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Laravel\\Brainfuck\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/brainfuck"
+    ],
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --level=8 src",
+        "check": [
+            "@test",
+            "@analyse"
+        ]
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
