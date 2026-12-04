@@ -906,6 +906,23 @@ input {
     justify-content: center;
 }
 
+.build-note {
+    margin: 28px auto 0 !important;
+    color: var(--faint) !important;
+    font-family: var(--mono);
+    font-size: 10.5px !important;
+}
+
+.build-note a {
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.build-note a:hover {
+    color: var(--red);
+}
+
 /* Footer ------------------------------------------------------------------ */
 
 .site-footer {

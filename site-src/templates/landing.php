@@ -252,6 +252,7 @@ function landing_body(): string
             <a class="button primary" href="docs/installation.html">Get started {$arrow}</a>
             <a class="button" href="https://github.com/augusto-dmh/laravel-brainfuck" rel="noopener">View on GitHub</a>
         </div>
+        <p class="build-note">The HTML for this page was emitted by a Brainfuck program during the build. <a href="landing.bf">Read the program</a>.</p>
     </section>
 </main>
 HTML;

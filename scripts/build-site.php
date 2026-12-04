@@ -10,6 +10,8 @@ use League\CommonMark\Extension\HeadingPermalink\HeadingPermalinkExtension;
 use League\CommonMark\Extension\Strikethrough\StrikethroughExtension;
 use League\CommonMark\Extension\Table\TableExtension;
 use League\CommonMark\MarkdownConverter;
+use Laravel\Brainfuck\Builder;
+use Laravel\Brainfuck\Machine;
 
 require dirname(__DIR__).'/vendor/autoload.php';
 
@@ -157,7 +159,26 @@ file_put_contents(
     ),
 );
 
-file_put_contents($site.'/index.html', landing_page($manifest, landing_body()));
+$landing = landing_page($manifest, landing_body());
+$builder = Builder::make()->echo($landing);
+$landingProgram = $builder->program('landing');
+$machine = new Machine(stepLimit: 50_000_000);
+$tapeOutput = $machine->execute($landingProgram);
+
+if ($tapeOutput !== $landing) {
+    fwrite(STDERR, "The Brainfuck program did not reproduce the landing page.\n");
+    exit(1);
+}
+
+file_put_contents($site.'/index.html', $tapeOutput);
+file_put_contents($site.'/landing.bf', $landingProgram->code());
+
+fwrite(STDOUT, sprintf(
+    "landing: %d bytes emitted by Brainfuck in %d steps; program %d bytes.\n",
+    strlen($tapeOutput),
+    $machine->steps(),
+    strlen($landingProgram->code()),
+));
 
 $notFound = '<main class="section" style="min-height:58vh"><p class="eyebrow">404</p><h2>The pointer left the tape.</h2><p class="section-lede">Nothing lives at this address. The tape is 30,000 cells wide and every one of them is disappointed.</p><p style="margin-top:28px"><a class="button primary" href="index.html">Go home</a></p></main>';
 $notFoundHeader = str_replace('href="#', 'href="index.html#', site_header($manifest, '', false));
