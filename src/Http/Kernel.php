@@ -25,8 +25,15 @@ final class Kernel
         }
 
         if ($request->isMethod('HEAD')) {
-            return (new Response('', $response->status(), $response->headers()))
-                ->withHeader('Content-Length', (string) strlen($response->body()));
+            $head = new Response('', $response->status(), $response->headers());
+            $status = $response->status();
+
+            // RFC 9110 forbids Content-Length on 1xx, 204 and 304 responses.
+            if ($status >= 200 && $status !== 204 && $status !== 304) {
+                $head = $head->withHeader('Content-Length', (string) strlen($response->body()));
+            }
+
+            return $head;
         }
 
         return $response;

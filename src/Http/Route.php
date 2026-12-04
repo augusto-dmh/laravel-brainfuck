@@ -186,6 +186,6 @@ final class Route
             $regexParts[] = preg_quote($segment, '#');
         }
 
-        $this->pattern = '#^/'.implode('/', $regexParts).'$#';
+        $this->pattern = '#^/'.implode('/', $regexParts).'\z#';
     }
 }
