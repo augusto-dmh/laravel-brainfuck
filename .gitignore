@@ -14,3 +14,5 @@ composer.lock
 !/storage/framework/sessions/.gitkeep
 /storage/framework/cache/*
 !/storage/framework/cache/.gitkeep
+/public/storage/*
+!/public/storage/.gitkeep
