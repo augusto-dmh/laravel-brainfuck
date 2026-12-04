@@ -20,6 +20,7 @@
         "psr-4": {
             "Laravel\\Brainfuck\\": "src/",
             "App\\": "app/",
+            "Database\\Factories\\": "database/factories/",
             "Database\\Seeders\\": "database/seeders/"
         },
         "files": [
