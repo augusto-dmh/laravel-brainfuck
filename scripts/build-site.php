@@ -46,7 +46,7 @@ removeDirectory($site);
 mkdir($site.'/assets', 0777, true);
 mkdir($site.'/docs', 0777, true);
 
-foreach (['site.css', 'site.js', 'favicon.svg'] as $asset) {
+foreach (['site.css', 'site.js', 'favicon.svg', 'og.png'] as $asset) {
     copy($root.'/site-src/assets/'.$asset, $site.'/assets/'.$asset);
 }
 
@@ -196,7 +196,7 @@ file_put_contents(
     json_encode($search, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
 );
 
-$base = rtrim(getenv('SITE_URL') !== false && getenv('SITE_URL') !== '' ? (string) getenv('SITE_URL') : 'https://augusto-dmh.github.io/laravel-brainfuck', '/');
+$base = site_base();
 $urls = [$base.'/'];
 
 foreach ($flat as $slug) {
@@ -208,7 +208,7 @@ $urls[] = $base.'/docs/';
 $sitemap = '<?xml version="1.0" encoding="UTF-8"?>'."\n".'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'."\n";
 
 foreach ($urls as $url) {
-    $sitemap .= '  <url><loc>'.e($url).'</loc></url>'."\n";
+    $sitemap .= '  <url><loc>'.e($url).'</loc><lastmod>'.gmdate('Y-m-d').'</lastmod></url>'."\n";
 }
 
 $sitemap .= '</urlset>'."\n";

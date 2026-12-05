@@ -9,7 +9,7 @@
 <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-read%20the%20tape-ff2d20" alt="Documentation"></a>
 </p>
 
-## About Laravel
+## About Laravel Brainfuck
 
 Laravel Brainfuck is a full-stack web application framework. PHP is the runtime;
 Brainfuck is the application language. Every web application needs routing,

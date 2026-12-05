@@ -168,10 +168,67 @@ function site_footer(array $manifest, string $root, bool $isDocs = false): strin
 HTML;
 }
 
-function document_head(string $title, string $description, string $root, string $bodyClass): string
+function site_base(): string
 {
-    $fullTitle = $title === '' ? 'Laravel Brainfuck' : e($title).' | Laravel Brainfuck';
+    $url = getenv('SITE_URL');
+
+    return rtrim($url !== false && $url !== '' ? $url : 'https://augusto-dmh.github.io/laravel-brainfuck', '/');
+}
+
+/**
+ * $path is the page's address below the site root ('' for the landing page);
+ * null marks a page that search engines should not index.
+ */
+function document_head(string $title, string $description, string $root, string $bodyClass, ?string $path = null): string
+{
+    $fullTitle = $title === '' ? 'Laravel Brainfuck: the full-stack Brainfuck framework' : e($title).' | Laravel Brainfuck';
     $safeDescription = e($description);
+    $base = site_base();
+    $image = $base.'/assets/og.png';
+    $seo = '';
+
+    if ($path === null) {
+        $seo = '<meta name="robots" content="noindex">';
+    } else {
+        $url = e($base.'/'.$path);
+        $seo = <<<HTML
+<link rel="canonical" href="{$url}">
+    <meta property="og:url" content="{$url}">
+HTML;
+    }
+
+    $schema = '';
+
+    if ($path === '') {
+        $json = json_encode([
+            '@context' => 'https://schema.org',
+            '@graph' => [
+                [
+                    '@type' => 'WebSite',
+                    'name' => 'Laravel Brainfuck',
+                    'url' => $base.'/',
+                ],
+                [
+                    '@type' => 'SoftwareSourceCode',
+                    'name' => 'Laravel Brainfuck',
+                    'alternateName' => ['Laravel BF', 'laravel-brainfuck'],
+                    'description' => $description,
+                    'url' => $base.'/',
+                    'codeRepository' => 'https://github.com/augusto-dmh/laravel-brainfuck',
+                    'programmingLanguage' => ['Brainfuck', 'PHP'],
+                    'runtimePlatform' => 'PHP 8.2+',
+                    'license' => 'https://opensource.org/licenses/MIT',
+                    'version' => '1.0.0',
+                    'author' => [
+                        '@type' => 'Person',
+                        'name' => 'augusto-dmh',
+                        'url' => 'https://github.com/augusto-dmh',
+                    ],
+                ],
+            ],
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+        $schema = '<script type="application/ld+json">'.$json.'</script>';
+    }
 
     return <<<HTML
 <!doctype html>
@@ -181,11 +238,19 @@ function document_head(string $title, string $description, string $root, string 
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{$fullTitle}</title>
     <meta name="description" content="{$safeDescription}">
+    {$seo}
     <meta name="color-scheme" content="dark light">
     <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Laravel Brainfuck">
     <meta property="og:title" content="{$fullTitle}">
     <meta property="og:description" content="{$safeDescription}">
-    <meta name="twitter:card" content="summary">
+    <meta property="og:image" content="{$image}">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Laravel Brainfuck: the full-stack Brainfuck framework">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="{$image}">
+    {$schema}
     <link rel="icon" href="{$root}assets/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="{$root}assets/site.css">
     <script>try{var t=localStorage.getItem('bf-theme');if(t){document.documentElement.dataset.theme=t}else if(window.matchMedia('(prefers-color-scheme: light)').matches){document.documentElement.dataset.theme='light'}}catch(e){}</script>
@@ -199,7 +264,7 @@ HTML;
  */
 function landing_page(array $manifest, string $body): string
 {
-    return document_head('', 'The full-stack Brainfuck framework. Routing, sessions, models, queues, workflows and views, powered by eight instructions.', '', 'landing')
+    return document_head('', 'Laravel Brainfuck is the full-stack Brainfuck framework for PHP: routing, sessions, Eloquent-style models, queues, workflows and Blade-style views, powered by eight instructions.', '', 'landing', '')
         .site_header($manifest, '', false)
         .$body
         .site_footer($manifest, '')
@@ -249,7 +314,7 @@ function docs_page(
         ? ''
         : '<aside class="docs-toc" aria-label="On this page"><p class="toc-label">On this page</p><nav>'.$toc.'</nav></aside>';
 
-    $head = document_head($title, $description, '../', 'docs')
+    $head = document_head($title, $description, '../', 'docs', $isIndex ? 'docs/' : 'docs/'.$slug.'.html')
         .site_header($manifest, '../', true, $active)
         .'<div class="docs-frame">'
         .'<aside class="docs-sidebar" id="docs-sidebar" aria-label="Documentation">'.$nav.'</aside>'
