@@ -46,6 +46,11 @@ removeDirectory($site);
 mkdir($site.'/assets', 0777, true);
 mkdir($site.'/docs', 0777, true);
 
+// Files served verbatim from the site root, such as search-engine verification files.
+foreach (glob($root.'/site-src/root/*') ?: [] as $file) {
+    copy($file, $site.'/'.basename($file));
+}
+
 foreach (['site.css', 'site.js', 'favicon.svg', 'og.png'] as $asset) {
     copy($root.'/site-src/assets/'.$asset, $site.'/assets/'.$asset);
 }
